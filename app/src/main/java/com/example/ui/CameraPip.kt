@@ -1,14 +1,15 @@
 package com.example.ui
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.util.Log
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ConcurrentCamera
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -23,9 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +34,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,9 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 enum class CameraLayout(val label: String, val isSplit: Boolean = false) {
     OFF("Camera Off", isSplit = false),
@@ -110,7 +112,8 @@ fun Context.findLifecycleOwner(): LifecycleOwner? {
 
 /**
  * Manages CameraX bindings for both primary (full screen) and secondary (PiP) cameras.
- * Supports concurrent dual-camera streaming on capable hardware, and falls back gracefully.
+ * Supports concurrent dual-camera streaming, pro optics controls (zoom, exposure, torch, focus),
+ * and live ImageAnalysis frame streaming over Wi-Fi when broadcasting.
  */
 class StudioCameraState(
     val context: Context,
@@ -125,18 +128,46 @@ class StudioCameraState(
     var noCameraAvailable by mutableStateOf(false)
         private set
 
+    // Pro Camera Hardware Optics state
+    var zoomRatio by mutableFloatStateOf(1f)
+        private set
+    var minZoomRatio by mutableFloatStateOf(1f)
+        private set
+    var maxZoomRatio by mutableFloatStateOf(1f)
+        private set
+    var exposureIndex by mutableIntStateOf(0)
+        private set
+    var minExposureIndex by mutableIntStateOf(0)
+        private set
+    var maxExposureIndex by mutableIntStateOf(0)
+        private set
+    var torchEnabled by mutableStateOf(false)
+        private set
+    var hasFlashUnit by mutableStateOf(false)
+        private set
+
+    @Volatile
+    var onAnalysisBitmapReady: ((Bitmap) -> Unit)? = null
+
+    private var activePrimaryCamera: Camera? = null
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private var lastAnalysisPushMs = 0L
+
     val primaryPreviewView = PreviewView(context).apply {
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
 
     val secondaryPreviewView = PreviewView(context).apply {
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         scaleType = PreviewView.ScaleType.FILL_CENTER
     }
 
     fun updateBinding(
         hasUsbCapture: Boolean,
         mainFront: Boolean,
-        cameraLayout: CameraLayout
+        cameraLayout: CameraLayout,
+        isLiveStreaming: Boolean = false
     ) {
         val owner = lifecycleOwner ?: context.findLifecycleOwner() ?: return
 
@@ -158,6 +189,7 @@ class StudioCameraState(
             try {
                 val cameraProvider = cameraProviderFuture.get()
                 cameraProvider.unbindAll()
+                activePrimaryCamera = null
 
                 val hasFront = try { cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) } catch (_: Throwable) { false }
                 val hasBack = try { cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) } catch (_: Throwable) { false }
@@ -180,7 +212,8 @@ class StudioCameraState(
                         }
                         val preview = Preview.Builder().build()
                         preview.setSurfaceProvider(secondaryPreviewView.surfaceProvider)
-                        cameraProvider.bindToLifecycle(owner, selector, preview)
+                        val cam = cameraProvider.bindToLifecycle(owner, selector, preview)
+                        syncCameraCapabilities(cam)
                     }
                 } else {
                     // No USB capture: Camera is ALWAYS full-screen main.
@@ -192,9 +225,37 @@ class StudioCameraState(
                     val primaryPreview = Preview.Builder().build()
                     primaryPreview.setSurfaceProvider(primaryPreviewView.surfaceProvider)
 
+                    val analysisUseCase = if (isLiveStreaming) {
+                        ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                            .apply {
+                                setAnalyzer(analysisExecutor) { imageProxy ->
+                                    try {
+                                        val callback = onAnalysisBitmapReady
+                                        val now = System.currentTimeMillis()
+                                        if (callback != null && now - lastAnalysisPushMs >= 45L) {
+                                            lastAnalysisPushMs = now
+                                            val bmp = imageProxy.toBitmap()
+                                            callback(bmp)
+                                            bmp.recycle()
+                                        }
+                                    } catch (_: Throwable) {
+                                    } finally {
+                                        imageProxy.close()
+                                    }
+                                }
+                            }
+                    } else null
+
                     if (cameraLayout == CameraLayout.OFF || cameraLayout == CameraLayout.FULL_SCREEN || !hasFront || !hasBack) {
                         // Single camera: only primary full screen
-                        cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview)
+                        val cam = if (analysisUseCase != null) {
+                            cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview, analysisUseCase)
+                        } else {
+                            cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview)
+                        }
+                        syncCameraCapabilities(cam)
                         isConcurrentSupported = false
                     } else {
                         // PiP requested without USB: PiP must be the OPPOSITE camera!
@@ -212,9 +273,14 @@ class StudioCameraState(
                                 val secondaryPreview = Preview.Builder().build()
                                 secondaryPreview.setSurfaceProvider(secondaryPreviewView.surfaceProvider)
 
+                                val primaryGroupBuilder = UseCaseGroup.Builder().addUseCase(primaryPreview)
+                                if (analysisUseCase != null) {
+                                    primaryGroupBuilder.addUseCase(analysisUseCase)
+                                }
+
                                 val primaryConfig = ConcurrentCamera.SingleCameraConfig(
                                     primarySelector,
-                                    UseCaseGroup.Builder().addUseCase(primaryPreview).build(),
+                                    primaryGroupBuilder.build(),
                                     owner
                                 )
                                 val secondaryConfig = ConcurrentCamera.SingleCameraConfig(
@@ -222,16 +288,27 @@ class StudioCameraState(
                                     UseCaseGroup.Builder().addUseCase(secondaryPreview).build(),
                                     owner
                                 )
-                                cameraProvider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
+                                val concurrent = cameraProvider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
+                                syncCameraCapabilities(concurrent.cameras.firstOrNull())
                             } catch (e: Throwable) {
                                 Log.w("StudioCameraState", "Concurrent camera binding failed, falling back to primary", e)
                                 isConcurrentSupported = false
                                 cameraProvider.unbindAll()
-                                cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview)
+                                val cam = if (analysisUseCase != null) {
+                                    cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview, analysisUseCase)
+                                } else {
+                                    cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview)
+                                }
+                                syncCameraCapabilities(cam)
                             }
                         } else {
                             // If hardware cannot run concurrent cameras, bind primary live
-                            cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview)
+                            val cam = if (analysisUseCase != null) {
+                                cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview, analysisUseCase)
+                            } else {
+                                cameraProvider.bindToLifecycle(owner, primarySelector, primaryPreview)
+                            }
+                            syncCameraCapabilities(cam)
                         }
                     }
                 }
@@ -241,6 +318,87 @@ class StudioCameraState(
                 cameraFailed = true
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun syncCameraCapabilities(cam: Camera?) {
+        activePrimaryCamera = cam
+        if (cam == null) {
+            hasFlashUnit = false
+            torchEnabled = false
+            minZoomRatio = 1f
+            maxZoomRatio = 1f
+            zoomRatio = 1f
+            minExposureIndex = 0
+            maxExposureIndex = 0
+            exposureIndex = 0
+            return
+        }
+        val zoomState = cam.cameraInfo.zoomState.value
+        minZoomRatio = zoomState?.minZoomRatio ?: 1f
+        maxZoomRatio = (zoomState?.maxZoomRatio ?: 1f).coerceAtLeast(1f)
+        zoomRatio = (zoomState?.zoomRatio ?: 1f).coerceIn(minZoomRatio, maxZoomRatio)
+
+        val expState = cam.cameraInfo.exposureState
+        minExposureIndex = expState.exposureCompensationRange.lower
+        maxExposureIndex = expState.exposureCompensationRange.upper
+        exposureIndex = expState.exposureCompensationIndex
+
+        hasFlashUnit = cam.cameraInfo.hasFlashUnit()
+        if (!hasFlashUnit) {
+            torchEnabled = false
+        }
+    }
+
+    fun setZoom(ratio: Float) {
+        val cam = activePrimaryCamera ?: return
+        val clamped = ratio.coerceIn(minZoomRatio, maxZoomRatio)
+        zoomRatio = clamped
+        try {
+            cam.cameraControl.setZoomRatio(clamped)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun setExposure(index: Int) {
+        val cam = activePrimaryCamera ?: return
+        if (minExposureIndex == 0 && maxExposureIndex == 0) return
+        val clamped = index.coerceIn(minExposureIndex, maxExposureIndex)
+        exposureIndex = clamped
+        try {
+            cam.cameraControl.setExposureCompensationIndex(clamped)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun setTorch(enabled: Boolean) {
+        val cam = activePrimaryCamera ?: return
+        if (!hasFlashUnit) return
+        torchEnabled = enabled
+        try {
+            cam.cameraControl.enableTorch(enabled)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun focusAt(x: Float, y: Float) {
+        val cam = activePrimaryCamera ?: return
+        try {
+            val factory = primaryPreviewView.meteringPointFactory
+            val point = factory.createPoint(x, y)
+            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun capturePrimaryBitmap(): Bitmap? {
+        return try {
+            primaryPreviewView.bitmap ?: secondaryPreviewView.bitmap
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun checkConcurrentSupport(
@@ -266,6 +424,10 @@ class StudioCameraState(
             ProcessCameraProvider.getInstance(context).get().unbindAll()
         } catch (_: Throwable) {
         }
+        try {
+            analysisExecutor.shutdownNow()
+        } catch (_: Throwable) {
+        }
     }
 }
 
@@ -274,7 +436,8 @@ fun rememberStudioCameraState(
     hasUsbCapture: Boolean,
     mainFront: Boolean,
     cameraLayout: CameraLayout,
-    hasCameraPermission: Boolean = true
+    hasCameraPermission: Boolean = true,
+    isLiveStreaming: Boolean = false
 ): StudioCameraState {
     val context = LocalContext.current
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -283,8 +446,8 @@ fun rememberStudioCameraState(
         StudioCameraState(context, lifecycleOwner)
     }
 
-    LaunchedEffect(hasUsbCapture, mainFront, cameraLayout, hasCameraPermission, lifecycleOwner) {
-        state.updateBinding(hasUsbCapture, mainFront, cameraLayout)
+    LaunchedEffect(hasUsbCapture, mainFront, cameraLayout, hasCameraPermission, isLiveStreaming, lifecycleOwner) {
+        state.updateBinding(hasUsbCapture, mainFront, cameraLayout, isLiveStreaming)
     }
 
     DisposableEffect(state) {

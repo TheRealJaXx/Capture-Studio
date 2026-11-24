@@ -13,9 +13,10 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Foreground Service permissions for Remote Audio Streaming Playback -->
+    <!-- Foreground Service permissions for Remote Audio Streaming & Screen Recording -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
@@ -52,6 +53,11 @@
         <service
             android:name=".net.RemoteAudioService"
             android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+
+        <service
+            android:name=".capture.ScreenRecordingService"
+            android:foregroundServiceType="mediaProjection"
             android:exported="false" />
     </application>
 

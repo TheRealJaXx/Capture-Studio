@@ -1,11 +1,25 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -13,31 +27,52 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.BorderStyle
+import androidx.compose.material.icons.filled.BroadcastOnPersonal
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
@@ -45,37 +80,13 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.filled.BorderStyle
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Crop
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.core.content.ContextCompat
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.SettingsInputHdmi
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -85,8 +96,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -95,16 +110,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.audio.AudioInputDevice
 import com.example.capture.QualityMode
+import com.example.capture.SnapshotManager
 import com.example.capture.UvcCaptureEngine
+import com.example.net.LiveStreamStatus
+import com.example.net.StreamPreset
+import com.example.net.StreamingPlatform
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PlayerScreen(
@@ -159,7 +182,52 @@ fun PlayerScreen(
     isCameraOnly: Boolean = false,
     attachedDeviceName: String? = null,
     onSwitchToCaptureMode: () -> Unit = {},
-    onNavigateToStart: () -> Unit = {}
+    onNavigateToStart: () -> Unit = {},
+    // Pro Broadcast, RTMP/RTMPS Live Stream, Screen Recording, Snapshot & Graphics
+    liveStreamStatus: LiveStreamStatus = LiveStreamStatus.IDLE,
+    isLiveStreaming: Boolean = false,
+    streamingPlatform: StreamingPlatform = StreamingPlatform.YOUTUBE,
+    streamServerUrl: String = StreamingPlatform.YOUTUBE.defaultServerUrl,
+    streamKey: String = "",
+    streamPreset: StreamPreset = StreamPreset.P720_4500,
+    streamBitrateKbps: Int = 0,
+    streamElapsedSec: Int = 0,
+    streamError: String? = null,
+    openStreamSetupTrigger: SharedFlow<Unit>? = null,
+    isRecording: Boolean = false,
+    recordingDurationSec: Int = 0,
+    sceneMode: SceneSlateMode = SceneSlateMode.LIVE,
+    countdownSec: Int = 300,
+    streamTitle: String = "Capture Studio Live",
+    lowerThirdVisible: Boolean = false,
+    lowerThirdTitle: String = "Capture Studio Host",
+    lowerThirdSubtitle: String = "@CaptureStudio • Live",
+    lowerThirdAccent: LowerThirdAccent = LowerThirdAccent.ELECTRIC_BLUE,
+    tickerVisible: Boolean = false,
+    tickerText: String = "",
+    gridGuidesVisible: Boolean = false,
+    colorLook: CameraColorLook = CameraColorLook.NATURAL,
+    captureSnapshotTrigger: SharedFlow<Unit>? = null,
+    onSelectStreamingPlatform: (StreamingPlatform) -> Unit = {},
+    onUpdateStreamServerUrl: (String) -> Unit = {},
+    onUpdateStreamKey: (String) -> Unit = {},
+    onSelectStreamPreset: (StreamPreset) -> Unit = {},
+    onClearStreamError: () -> Unit = {},
+    onToggleLiveStream: () -> Unit = {},
+    onPushStreamBitmap: (Bitmap) -> Unit = {},
+    onToggleRecording: () -> Unit = {},
+    onSelectScene: (SceneSlateMode) -> Unit = {},
+    onSetCountdownMinutes: (Int) -> Unit = {},
+    onToggleLowerThird: () -> Unit = {},
+    onUpdateLowerThirdTitle: (String) -> Unit = {},
+    onUpdateLowerThirdSubtitle: (String) -> Unit = {},
+    onSelectLowerThirdAccent: (LowerThirdAccent) -> Unit = {},
+    onToggleTicker: () -> Unit = {},
+    onUpdateTickerText: (String) -> Unit = {},
+    onToggleGridGuides: () -> Unit = {},
+    onSelectColorLook: (CameraColorLook) -> Unit = {},
+    onTriggerSnapshot: () -> Unit = {},
+    onSnapshotFeedback: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -176,12 +244,37 @@ fun PlayerScreen(
         hasCameraPermission = isGranted
     }
 
+    val streamActive = liveStreamStatus == LiveStreamStatus.CONNECTING || liveStreamStatus == LiveStreamStatus.LIVE
+
     val studioCameraState = rememberStudioCameraState(
         hasUsbCapture = attachedDeviceName != null,
         mainFront = cameraFront,
         cameraLayout = cameraLayout,
-        hasCameraPermission = hasCameraPermission
+        hasCameraPermission = hasCameraPermission,
+        isLiveStreaming = streamActive
     )
+
+    DisposableEffect(studioCameraState, attachedDeviceName, streamActive) {
+        studioCameraState.onAnalysisBitmapReady = if (attachedDeviceName == null && streamActive) {
+            { bmp -> onPushStreamBitmap(bmp) }
+        } else {
+            null
+        }
+        onDispose {
+            studioCameraState.onAnalysisBitmapReady = null
+        }
+    }
+
+    LaunchedEffect(colorLook, studioCameraState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val matrix = colorLook.toComposeColorMatrix()
+            val effect = matrix?.let {
+                RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(it.values))
+            }
+            studioCameraState.primaryPreviewView.setRenderEffect(effect)
+            studioCameraState.secondaryPreviewView.setRenderEffect(effect)
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!hasCameraPermission && attachedDeviceName == null) {
@@ -201,6 +294,53 @@ fun PlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showCameraSheet by remember { mutableStateOf(false) }
     var showOverlaySheet by remember { mutableStateOf(false) }
+    var showBroadcastSheet by remember { mutableStateOf(false) }
+    var showStreamSheet by remember { mutableStateOf(false) }
+
+    var focusOffset by remember { mutableStateOf<Offset?>(null) }
+    var showShutterFlash by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openStreamSetupTrigger) {
+        openStreamSetupTrigger?.collect {
+            showStreamSheet = true
+            controlsVisible = true
+            userTouchTimestamp = System.currentTimeMillis()
+        }
+    }
+
+    LaunchedEffect(focusOffset) {
+        if (focusOffset != null) {
+            delay(1100L)
+            focusOffset = null
+        }
+    }
+
+    LaunchedEffect(captureSnapshotTrigger, attachedDeviceName, studioCameraState) {
+        captureSnapshotTrigger?.collect {
+            val bitmap = if (attachedDeviceName != null) {
+                mjpegPlayer.captureLatestBitmap()
+            } else {
+                studioCameraState.capturePrimaryBitmap()
+            }
+            if (bitmap != null) {
+                showShutterFlash = true
+                val result = withContext(Dispatchers.IO) {
+                    val saved = SnapshotManager.saveBitmap(context, bitmap)
+                    bitmap.recycle()
+                    saved
+                }
+                delay(120L)
+                showShutterFlash = false
+                if (result.success) {
+                    onSnapshotFeedback("Snapshot saved: ${result.displayName}")
+                } else {
+                    onSnapshotFeedback(result.error ?: "Snapshot failed")
+                }
+            } else {
+                onSnapshotFeedback("No active video frame to capture")
+            }
+        }
+    }
 
     // Keep screen on and apply immersive fullscreen mode
     DisposableEffect(Unit) {
@@ -222,8 +362,17 @@ fun PlayerScreen(
     }
 
     // Auto-hide controls after 4 seconds of inactivity
-    LaunchedEffect(controlsVisible, userTouchTimestamp) {
-        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet) {
+    LaunchedEffect(
+        controlsVisible,
+        userTouchTimestamp,
+        showQualitySheet,
+        showAudioSheet,
+        showCameraSheet,
+        showOverlaySheet,
+        showBroadcastSheet,
+        showStreamSheet
+    ) {
+        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet && !showBroadcastSheet && !showStreamSheet) {
             delay(4000L)
             controlsVisible = false
         }
@@ -233,12 +382,23 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() }
-            ) {
-                controlsVisible = !controlsVisible
-                userTouchTimestamp = System.currentTimeMillis()
+            .pointerInput(attachedDeviceName, hasCameraPermission, sceneMode) {
+                detectTapGestures { offset ->
+                    controlsVisible = !controlsVisible
+                    userTouchTimestamp = System.currentTimeMillis()
+                    if (attachedDeviceName == null && hasCameraPermission && sceneMode == SceneSlateMode.LIVE) {
+                        studioCameraState.focusAt(offset.x, offset.y)
+                        focusOffset = offset
+                    }
+                }
+            }
+            .pointerInput(attachedDeviceName) {
+                detectTransformGestures { _, _, zoomChange, _ ->
+                    if (attachedDeviceName == null && kotlin.math.abs(zoomChange - 1f) > 0.01f) {
+                        studioCameraState.setZoom(studioCameraState.zoomRatio * zoomChange)
+                        userTouchTimestamp = System.currentTimeMillis()
+                    }
+                }
             }
     ) {
         // 1. Primary Full-Screen View:
@@ -500,10 +660,35 @@ fun PlayerScreen(
                         )
                     }
                 }
+
+                // Quick Swap Lens chip on PiP when in dual-camera mode
+                if (attachedDeviceName == null && studioCameraState.isConcurrentSupported) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clickable {
+                                onFlipCamera()
+                                userTouchTimestamp = System.currentTimeMillis()
+                            }
+                            .testTag("pip_swap_lens_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = "Swap Main & PiP Lenses",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(5.dp)
+                                .size(15.dp)
+                        )
+                    }
+                }
             }
         }
 
-        // User PNG overlay: drag with one finger, pinch to resize (button 6 on the Remote toggles it)
+        // User PNG overlay: drag with one finger, pinch to resize
         PngOverlay(
             uri = overlayUri,
             visible = overlayVisible,
@@ -512,6 +697,143 @@ fun PlayerScreen(
             widthFraction = overlayWidth,
             onTransformChanged = onOverlayTransformChanged
         )
+
+        // Pro Broadcast Graphics & Framing Layers
+        BroadcastSafeGuidesOverlay(visible = gridGuidesVisible)
+
+        SceneSlateOverlay(
+            scene = sceneMode,
+            countdownSec = countdownSec,
+            streamTitle = streamTitle
+        )
+
+        FocusReticleOverlay(focusOffset = focusOffset)
+
+        LowerThirdBanner(
+            visible = lowerThirdVisible,
+            title = lowerThirdTitle,
+            subtitle = lowerThirdSubtitle,
+            accent = lowerThirdAccent,
+            isLive = isLiveStreaming,
+            hasTickerBelow = tickerVisible
+        )
+
+        ScrollingNewsTicker(
+            visible = tickerVisible,
+            text = tickerText,
+            accent = lowerThirdAccent
+        )
+
+        // Camera shutter flash feedback on snapshot
+        if (showShutterFlash) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = 0.72f))
+            )
+        }
+
+        // Persistent Always-On Tally Badges (ON AIR + REC timer)
+        if (streamActive || isRecording) {
+            val tallyInfinite = rememberInfiniteTransition(label = "tally")
+            val tallyAlpha by tallyInfinite.animateFloat(
+                initialValue = 1f,
+                targetValue = 0.3f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(800, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "tally_alpha"
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = if (controlsVisible) 68.dp else 16.dp, start = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (streamActive) {
+                    val isConn = liveStreamStatus == LiveStreamStatus.CONNECTING
+                    val tallyText = if (isConn) {
+                        "CONNECTING • ${streamingPlatform.shortLabel}..."
+                    } else {
+                        String.format(
+                            "ON AIR • %s • %d kbps • %02d:%02d",
+                            streamingPlatform.shortLabel,
+                            streamBitrateKbps,
+                            streamElapsedSec / 60,
+                            streamElapsedSec % 60
+                        )
+                    }
+                    Surface(
+                        color = if (isConn) Color(0xFFD97706).copy(alpha = 0.92f) else Color(0xFFDC2626).copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .clickable {
+                                showStreamSheet = true
+                                userTouchTimestamp = System.currentTimeMillis()
+                            }
+                            .testTag("player_on_air_tally")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = tallyAlpha))
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tallyText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+                }
+                if (isRecording) {
+                    Surface(
+                        color = Color(0xFF0F172A).copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444)),
+                        modifier = Modifier
+                            .clickable {
+                                onToggleRecording()
+                                userTouchTimestamp = System.currentTimeMillis()
+                            }
+                            .testTag("player_rec_tally")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444).copy(alpha = tallyAlpha))
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = String.format("REC %02d:%02d", recordingDurationSec / 60, recordingDurationSec % 60),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         // Real-time HUD Performance Stats Overlay
         StatsOverlay(
@@ -902,10 +1224,68 @@ fun PlayerScreen(
                         modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            // GO LIVE / ON AIR pill (opens YouTube & Streaming Sites RTMP setup sheet)
+                            ControlBarPill(
+                                icon = Icons.Default.BroadcastOnPersonal,
+                                label = when (liveStreamStatus) {
+                                    LiveStreamStatus.LIVE -> "ON AIR"
+                                    LiveStreamStatus.CONNECTING -> "CONN..."
+                                    else -> "GO LIVE"
+                                },
+                                isActive = liveStreamStatus == LiveStreamStatus.CONNECTING,
+                                isWarning = liveStreamStatus == LiveStreamStatus.LIVE,
+                                onClick = {
+                                    showStreamSheet = true
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_go_live_toggle"
+                            )
+
+                            // Screen + Audio Recording pill
+                            ControlBarPill(
+                                icon = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                                label = if (isRecording) {
+                                    String.format("%02d:%02d", recordingDurationSec / 60, recordingDurationSec % 60)
+                                } else {
+                                    "REC"
+                                },
+                                isWarning = isRecording,
+                                onClick = {
+                                    onToggleRecording()
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_record_toggle"
+                            )
+
+                            // Broadcast Studio Graphics (Scenes, Lower Thirds, Ticker, Color Look)
+                            ControlBarPill(
+                                icon = Icons.Default.AutoAwesome,
+                                label = "GFX",
+                                isActive = lowerThirdVisible || tickerVisible || gridGuidesVisible || sceneMode != SceneSlateMode.LIVE || colorLook != CameraColorLook.NATURAL,
+                                onClick = {
+                                    showBroadcastSheet = true
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_broadcast_gfx_toggle"
+                            )
+
+                            // 1-Tap Freeze-Frame Snapshot pill
+                            ControlBarPill(
+                                icon = Icons.Default.PhotoCamera,
+                                label = "SNAP",
+                                onClick = {
+                                    onTriggerSnapshot()
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_snapshot_button"
+                            )
+
                             // Quality / Camera Lens button
                             ControlBarPill(
                                 icon = if (attachedDeviceName != null) Icons.Default.Videocam else Icons.Default.Cameraswitch,
@@ -922,31 +1302,7 @@ fun PlayerScreen(
                                 tag = "open_quality_sheet_button"
                             )
 
-                            // Audio button
-                            ControlBarPill(
-                                icon = Icons.Default.Headphones,
-                                label = if (isAudioMuted) "MUTED" else "${(audioVolume * 100).toInt()}%",
-                                isWarning = isAudioMuted,
-                                onClick = {
-                                    showAudioSheet = true
-                                    userTouchTimestamp = System.currentTimeMillis()
-                                },
-                                tag = "open_audio_sheet_button"
-                            )
-
-                            // Fit / Fill toggle button
-                            ControlBarPill(
-                                icon = if (scaleMode == ScaleMode.FIT) Icons.Default.AspectRatio else Icons.Default.FitScreen,
-                                label = if (scaleMode == ScaleMode.FIT) "FIT" else "FILL",
-                                isActive = scaleMode == ScaleMode.FILL,
-                                onClick = {
-                                    onToggleScaleMode()
-                                    userTouchTimestamp = System.currentTimeMillis()
-                                },
-                                tag = "bar_fit_fill_toggle"
-                            )
-
-                            // Camera settings pill
+                            // Camera & Pro Optics settings pill
                             ControlBarPill(
                                 icon = Icons.Default.CameraAlt,
                                 label = if (attachedDeviceName != null) {
@@ -984,6 +1340,30 @@ fun PlayerScreen(
                                     userTouchTimestamp = System.currentTimeMillis()
                                 },
                                 tag = "bar_overlay_settings_toggle"
+                            )
+
+                            // Audio button
+                            ControlBarPill(
+                                icon = Icons.Default.Headphones,
+                                label = if (isAudioMuted) "MUTED" else "${(audioVolume * 100).toInt()}%",
+                                isWarning = isAudioMuted,
+                                onClick = {
+                                    showAudioSheet = true
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "open_audio_sheet_button"
+                            )
+
+                            // Fit / Fill toggle button
+                            ControlBarPill(
+                                icon = if (scaleMode == ScaleMode.FIT) Icons.Default.AspectRatio else Icons.Default.FitScreen,
+                                label = if (scaleMode == ScaleMode.FIT) "FIT" else "FILL",
+                                isActive = scaleMode == ScaleMode.FILL,
+                                onClick = {
+                                    onToggleScaleMode()
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_fit_fill_toggle"
                             )
 
                             // Stats HUD toggle button
@@ -1070,7 +1450,7 @@ fun PlayerScreen(
             )
         }
 
-        // Camera Settings Sheet
+        // Camera Settings Sheet (with Pro Optics)
         if (showCameraSheet) {
             CameraSettingsSheet(
                 cameraLayout = cameraLayout,
@@ -1080,11 +1460,24 @@ fun PlayerScreen(
                 cameraFront = cameraFront,
                 hasUsbCapture = attachedDeviceName != null,
                 isCameraOnly = isCameraOnly,
+                zoomRatio = studioCameraState.zoomRatio,
+                minZoomRatio = studioCameraState.minZoomRatio,
+                maxZoomRatio = studioCameraState.maxZoomRatio,
+                exposureIndex = studioCameraState.exposureIndex,
+                minExposureIndex = studioCameraState.minExposureIndex,
+                maxExposureIndex = studioCameraState.maxExposureIndex,
+                torchEnabled = studioCameraState.torchEnabled,
+                hasFlashUnit = studioCameraState.hasFlashUnit,
+                colorLook = colorLook,
                 onSelectLayout = onSelectCameraLayout,
                 onSelectSize = onSelectCameraPipSize,
                 onSelectAspectRatio = onSelectCameraAspectRatio,
                 onToggleBorder = { onToggleCameraBorder() },
                 onFlipCamera = onFlipCamera,
+                onZoomChange = { studioCameraState.setZoom(it) },
+                onExposureChange = { studioCameraState.setExposure(it) },
+                onToggleTorch = { studioCameraState.setTorch(it) },
+                onSelectColorLook = onSelectColorLook,
                 onDismiss = {
                     showCameraSheet = false
                     userTouchTimestamp = System.currentTimeMillis()
@@ -1103,6 +1496,60 @@ fun PlayerScreen(
                 onClearOverlay = onClearOverlay,
                 onDismiss = {
                     showOverlaySheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                }
+            )
+        }
+
+        // Broadcast Studio Graphics Sheet (Scenes, Lower Thirds, Ticker, Color Look, Guides)
+        if (showBroadcastSheet) {
+            BroadcastStudioSheet(
+                sceneMode = sceneMode,
+                countdownSec = countdownSec,
+                lowerThirdVisible = lowerThirdVisible,
+                lowerThirdTitle = lowerThirdTitle,
+                lowerThirdSubtitle = lowerThirdSubtitle,
+                lowerThirdAccent = lowerThirdAccent,
+                tickerVisible = tickerVisible,
+                tickerText = tickerText,
+                gridGuidesVisible = gridGuidesVisible,
+                colorLook = colorLook,
+                onSelectScene = onSelectScene,
+                onSetCountdownMinutes = onSetCountdownMinutes,
+                onToggleLowerThird = onToggleLowerThird,
+                onUpdateLowerThirdTitle = onUpdateLowerThirdTitle,
+                onUpdateLowerThirdSubtitle = onUpdateLowerThirdSubtitle,
+                onSelectLowerThirdAccent = onSelectLowerThirdAccent,
+                onToggleTicker = onToggleTicker,
+                onUpdateTickerText = onUpdateTickerText,
+                onToggleGridGuides = onToggleGridGuides,
+                onSelectColorLook = onSelectColorLook,
+                onDismiss = {
+                    showBroadcastSheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                }
+            )
+        }
+
+        // YouTube Live & Popular Streaming Sites RTMP/RTMPS Sheet
+        if (showStreamSheet) {
+            StreamDestinationSheet(
+                liveStreamStatus = liveStreamStatus,
+                selectedPlatform = streamingPlatform,
+                serverUrl = streamServerUrl,
+                streamKey = streamKey,
+                streamPreset = streamPreset,
+                bitrateKbps = streamBitrateKbps,
+                elapsedSec = streamElapsedSec,
+                streamError = streamError,
+                onSelectPlatform = onSelectStreamingPlatform,
+                onServerUrlChange = onUpdateStreamServerUrl,
+                onStreamKeyChange = onUpdateStreamKey,
+                onSelectPreset = onSelectStreamPreset,
+                onClearError = onClearStreamError,
+                onToggleBroadcast = onToggleLiveStream,
+                onDismiss = {
+                    showStreamSheet = false
                     userTouchTimestamp = System.currentTimeMillis()
                 }
             )

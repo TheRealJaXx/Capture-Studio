@@ -88,9 +88,10 @@ class AudioCaptureEngine(
     @Volatile
     private var localMonitorEnabled = true
 
-    // External listener for 20 Hz meters & UDP audio streamer tap
+    // External listener for 20 Hz meters, UDP audio streamer tap, and RTMP live encoder tap
     var onMetersCalculated: ((mic: Protocol.SourceMeter, capture: Protocol.SourceMeter) -> Unit)? = null
     var audioStreamer: AudioStreamer? = null
+    var onPcmAudioChunk: ((ShortArray, Int) -> Unit)? = null
 
     // Human-readable live status for the Feed HUD (device, route, level, mute flags)
     var onStatus: ((String) -> Unit)? = null
@@ -598,6 +599,8 @@ class AudioCaptureEngine(
 
             // UDP stream to the Remote (capture card audio only, never the mic)
             audioStreamer?.sendPcmChunk(pcmBuffer, shortsRead, now)
+            // RTMP live stream AAC encoder tap (mixed 48 kHz stereo PCM)
+            onPcmAudioChunk?.invoke(pcmBuffer, shortsRead)
 
             // Local monitor on the Feed. Non-blocking, and skipped entirely when off, so the tablet's
             // own audio clock never paces (and so never disturbs) the stream sent to the Remote.

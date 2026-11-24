@@ -103,6 +103,10 @@ class MjpegPlayer(
     private var lastDecodeDuration = 0L
     private var lastFrameAge = 0L
     private var lastStatsPushTimestamp = 0L
+    private var lastStreamPushTimestamp = 0L
+
+    @Volatile
+    var onFrameBitmapReady: ((Bitmap) -> Unit)? = null
 
     init {
         updateReusableBitmap(frameWidth, frameHeight)
@@ -114,6 +118,14 @@ class MjpegPlayer(
     }
 
     fun getScaleMode(): ScaleMode = scaleMode
+
+    fun setColorMatrix(values: FloatArray?) {
+        paint.colorFilter = if (values != null && values.size == 20) {
+            android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(values))
+        } else {
+            null
+        }
+    }
 
     fun updateStreamConfig(reqFps: Int, negFps: Int, width: Int, height: Int) {
         requestedFps = reqFps
@@ -351,6 +363,17 @@ class MjpegPlayer(
             renderToSurface(decoded, surface)
         }
 
+        if (decoded != null) {
+            val streamTap = onFrameBitmapReady
+            if (streamTap != null && now - lastStreamPushTimestamp >= 42L) {
+                lastStreamPushTimestamp = now
+                try {
+                    streamTap(decoded)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
         // Push stats update periodically (every 250ms)
         if (now - lastStatsPushTimestamp >= 250) {
             lastStatsPushTimestamp = now
@@ -405,6 +428,16 @@ class MjpegPlayer(
                     Log.w(TAG, "unlockCanvasAndPost failed: ${e.message}")
                 }
             }
+        }
+    }
+
+    fun captureLatestBitmap(): Bitmap? {
+        val bmp = reusableBitmap ?: return null
+        if (bmp.isRecycled) return null
+        return try {
+            bmp.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (_: Throwable) {
+            null
         }
     }
 
