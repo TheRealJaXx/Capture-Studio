@@ -1,12 +1,18 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.capture.QualityMode
 import com.example.player.JpegUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -448,4 +454,88 @@ class ExampleRobolectricTest {
         assertTrue(receivedCommands.containsAll(listOf("connect", "releaseStream", "FCPublish", "createStream", "publish")))
         assertTrue(receivedMetaAndMediaTypes.containsAll(listOf(18, 9, 8)))
     }
+
+    @get:org.junit.Rule
+    val composeTestRule = androidx.compose.ui.test.junit4.createComposeRule()
+
+    @Test
+    fun verifyStartScreenUsbSetupButtonAndStatus() {
+        var usbSetupOpened = false
+        composeTestRule.setContent {
+            com.example.ui.StartScreen(
+                attachedDeviceName = "USB3 Capture HDMI",
+                hasUsbPermission = false,
+                onSelectFeed = {},
+                onSelectRemote = {},
+                onOpenUsbSetup = { usbSetupOpened = true }
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("start_usb_setup_button")).assertExists()
+        composeTestRule.onNode(hasText("Grant USB Permission (USB3 Capture HDMI)")).assertExists()
+        composeTestRule.onNode(hasTestTag("start_usb_setup_button"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(usbSetupOpened)
+    }
+
+    @Test
+    fun verifyConnectScreenShowsScanAndFeedButtonsWhenNoDevice() {
+        var requestedUsb = false
+        var openedFeed = false
+        composeTestRule.setContent {
+            com.example.ui.ConnectScreen(
+                attachedDevice = null,
+                hasUsbPermission = false,
+                hasCameraPermission = true,
+                hasAudioPermission = true,
+                onRequestUsbPermission = { requestedUsb = true },
+                onRequestSystemPermissions = {},
+                onStartPlayer = { openedFeed = true },
+                onNavigateBack = {}
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("scan_usb_button")).assertExists()
+        composeTestRule.onNode(hasTestTag("open_studio_feed_button")).assertExists()
+        composeTestRule.onNode(hasTestTag("scan_usb_button"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("open_studio_feed_button"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(requestedUsb)
+        assertTrue(openedFeed)
+    }
+
+    @Test
+    fun verifyUsbCaptureSheetActionsForPendingPermission() {
+        var requestedUsb = false
+        var scannedUsb = false
+        composeTestRule.setContent {
+            com.example.ui.UsbCaptureSheet(
+                attachedDeviceName = "UVC Video Capture",
+                deviceVendorId = 0x534D,
+                deviceProductId = 0x2109,
+                hasUsbPermission = false,
+                qualityLabel = "720p60",
+                onRequestUsbPermission = { requestedUsb = true },
+                onScanUsbDevices = { scannedUsb = true },
+                onOpenQualitySettings = {},
+                onOpenFullSetupScreen = {},
+                onDismiss = {}
+            )
+        }
+
+        composeTestRule.onNode(hasText("USB Permission Required")).assertExists()
+        composeTestRule.onNode(hasText("VID: 534D  •  PID: 2109")).assertExists()
+        composeTestRule.onNode(hasTestTag("sheet_grant_usb_permission_button")).performClick()
+        composeTestRule.onNode(hasTestTag("sheet_scan_usb_button")).performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(requestedUsb)
+        assertTrue(scannedUsb)
+    }
 }
+

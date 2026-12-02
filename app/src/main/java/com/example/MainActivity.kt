@@ -143,11 +143,17 @@ class MainActivity : ComponentActivity() {
 
                         CurrentScreen.START -> {
                             StartScreen(
+                                attachedDeviceName = uiState.attachedDevice?.productName?.takeIf { it.isNotBlank() }
+                                    ?: uiState.attachedDevice?.deviceName,
+                                hasUsbPermission = uiState.hasUsbPermission,
                                 onSelectFeed = {
                                     viewModel.selectFeedMode()
                                 },
                                 onSelectRemote = {
                                     viewModel.selectRemoteMode()
+                                },
+                                onOpenUsbSetup = {
+                                    viewModel.navigateToConnect()
                                 }
                             )
                         }
@@ -270,7 +276,20 @@ class MainActivity : ComponentActivity() {
                                     viewModel.toggleCameraBorder()
                                 },
                                 isCameraOnly = uiState.isCameraOnly,
-                                attachedDeviceName = uiState.attachedDevice?.productName ?: uiState.attachedDevice?.deviceName,
+                                attachedDeviceName = uiState.attachedDevice?.productName?.takeIf { it.isNotBlank() }
+                                    ?: uiState.attachedDevice?.deviceName,
+                                hasUsbPermission = uiState.hasUsbPermission,
+                                attachedDeviceVendorId = uiState.attachedDevice?.vendorId,
+                                attachedDeviceProductId = uiState.attachedDevice?.productId,
+                                onRequestUsbPermission = {
+                                    viewModel.requestUsbPermission()
+                                },
+                                onScanUsbDevices = {
+                                    viewModel.scanUsbDevices()
+                                },
+                                onOpenUsbSetupScreen = {
+                                    viewModel.navigateToConnect()
+                                },
                                 onSwitchToCaptureMode = {
                                     viewModel.switchToCaptureMode()
                                 },

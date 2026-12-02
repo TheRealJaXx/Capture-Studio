@@ -486,6 +486,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startFeedSubsystems()
         } else if (initialScreen == CurrentScreen.REMOTE) {
             startRemoteSubsystems()
+        } else {
+            usbMonitorManager.start()
+            checkInitialUsbDevices()
         }
     }
 
@@ -546,6 +549,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 overlayVisible = false
             )
         }
+        usbMonitorManager.start()
+        checkInitialUsbDevices()
     }
 
     // --- Feed Subsystems ---
@@ -942,13 +947,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasUsbPermission = hasPerm
                 )
             }
-            if (hasPerm) {
+            if (hasPerm && _uiState.value.currentScreen != CurrentScreen.START) {
                 usbMonitorManager.requestPermission(device)
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    attachedDevice = null,
+                    hasUsbPermission = false,
+                    supportedQualityModes = emptyList()
+                )
             }
         }
     }
 
     private fun onUsbDeviceAttached(device: UsbDevice) {
+        if (_uiState.value.currentScreen == CurrentScreen.REMOTE) return
         val hasPerm = usbMonitorManager.hasPermission(device)
         _uiState.update {
             it.copy(
@@ -956,7 +970,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hasUsbPermission = hasPerm
             )
         }
-        if (hasPerm) {
+        if (_uiState.value.currentScreen == CurrentScreen.PLAYER || hasPerm) {
             usbMonitorManager.requestPermission(device)
         }
         audioCaptureEngine.refreshDevices()
@@ -983,7 +997,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 attachedDevice = device,
                 hasUsbPermission = true,
-                currentScreen = CurrentScreen.PLAYER
+                currentScreen = if (it.currentScreen == CurrentScreen.REMOTE) it.currentScreen else CurrentScreen.PLAYER
             )
         }
 
@@ -1011,21 +1025,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun scanUsbDevices() {
+        usbMonitorManager.start()
+        val detected = usbMonitorManager.getConnectedUvcDevices()
+        if (detected.isNotEmpty()) {
+            val dev = detected.first()
+            val hasPerm = usbMonitorManager.hasPermission(dev)
+            _uiState.update {
+                it.copy(
+                    attachedDevice = dev,
+                    hasUsbPermission = hasPerm
+                )
+            }
+            val name = usbMonitorManager.getDeviceName(dev)
+            _toastMessageEvent.tryEmit(
+                if (hasPerm) "USB device ready: $name" else "Found USB device: $name — tap Grant USB Permission"
+            )
+        } else {
+            _uiState.update {
+                it.copy(
+                    attachedDevice = null,
+                    hasUsbPermission = false,
+                    supportedQualityModes = emptyList()
+                )
+            }
+            _toastMessageEvent.tryEmit("No USB capture card detected. Check USB-C OTG adapter & power.")
+        }
+    }
+
     fun requestUsbPermission() {
-        val device = _uiState.value.attachedDevice
+        usbMonitorManager.start()
+        val detected = usbMonitorManager.getConnectedUvcDevices()
+        val device = detected.firstOrNull() ?: _uiState.value.attachedDevice
         if (device != null) {
+            val hasPerm = usbMonitorManager.hasPermission(device)
+            _uiState.update {
+                it.copy(
+                    attachedDevice = device,
+                    hasUsbPermission = hasPerm
+                )
+            }
             usbMonitorManager.requestPermission(device)
         } else {
-            val detected = usbMonitorManager.getConnectedUvcDevices()
-            if (detected.isNotEmpty()) {
-                val dev = detected.first()
-                _uiState.update { it.copy(attachedDevice = dev) }
-                usbMonitorManager.requestPermission(dev)
-            } else {
-                _uiState.update {
-                    it.copy(errorMessage = "No USB capture device found. Please connect HDMI capture card.")
-                }
+            _uiState.update {
+                it.copy(
+                    attachedDevice = null,
+                    hasUsbPermission = false,
+                    supportedQualityModes = emptyList()
+                )
             }
+            _toastMessageEvent.tryEmit("No USB capture device found. Please connect HDMI capture card via OTG.")
         }
     }
 
@@ -1035,8 +1084,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val mode = _uiState.value.currentQualityMode
             uvcCaptureEngine.startStream(mode)
             _uiState.update { it.copy(currentScreen = CurrentScreen.PLAYER) }
-        } else {
+        } else if (_uiState.value.attachedDevice != null) {
             requestUsbPermission()
+        } else {
+            selectFeedMode()
         }
     }
 
@@ -1121,6 +1172,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateToConnect() {
+        usbMonitorManager.start()
+        checkInitialUsbDevices()
         _uiState.update { it.copy(currentScreen = CurrentScreen.CONNECT) }
     }
 

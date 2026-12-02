@@ -127,10 +127,11 @@ class UsbMonitorManager(
     }
 
     fun hasPermission(device: UsbDevice): Boolean {
-        return usbMonitor?.hasPermission(device) ?: usbManager.hasPermission(device)
+        return usbManager.hasPermission(device) || (usbMonitor?.hasPermission(device) == true)
     }
 
     fun requestPermission(device: UsbDevice) {
+        start()
         usbMonitor?.requestPermission(device)
     }
 

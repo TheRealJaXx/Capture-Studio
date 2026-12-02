@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeMute
@@ -85,6 +86,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -181,6 +183,12 @@ fun PlayerScreen(
     onToggleCameraBorder: () -> Unit = {},
     isCameraOnly: Boolean = false,
     attachedDeviceName: String? = null,
+    hasUsbPermission: Boolean = false,
+    attachedDeviceVendorId: Int? = null,
+    attachedDeviceProductId: Int? = null,
+    onRequestUsbPermission: () -> Unit = {},
+    onScanUsbDevices: () -> Unit = {},
+    onOpenUsbSetupScreen: () -> Unit = {},
     onSwitchToCaptureMode: () -> Unit = {},
     onNavigateToStart: () -> Unit = {},
     // Pro Broadcast, RTMP/RTMPS Live Stream, Screen Recording, Snapshot & Graphics
@@ -244,18 +252,20 @@ fun PlayerScreen(
         hasCameraPermission = isGranted
     }
 
+    val isUsbAttached = attachedDeviceName != null
+    val isUsbCaptureActive = isUsbAttached && hasUsbPermission
     val streamActive = liveStreamStatus == LiveStreamStatus.CONNECTING || liveStreamStatus == LiveStreamStatus.LIVE
 
     val studioCameraState = rememberStudioCameraState(
-        hasUsbCapture = attachedDeviceName != null,
+        hasUsbCapture = isUsbCaptureActive,
         mainFront = cameraFront,
         cameraLayout = cameraLayout,
         hasCameraPermission = hasCameraPermission,
         isLiveStreaming = streamActive
     )
 
-    DisposableEffect(studioCameraState, attachedDeviceName, streamActive) {
-        studioCameraState.onAnalysisBitmapReady = if (attachedDeviceName == null && streamActive) {
+    DisposableEffect(studioCameraState, isUsbCaptureActive, streamActive) {
+        studioCameraState.onAnalysisBitmapReady = if (!isUsbCaptureActive && streamActive) {
             { bmp -> onPushStreamBitmap(bmp) }
         } else {
             null
@@ -276,8 +286,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission && attachedDeviceName == null) {
+    LaunchedEffect(isUsbCaptureActive) {
+        if (!hasCameraPermission && !isUsbCaptureActive) {
             requestCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
@@ -296,6 +306,8 @@ fun PlayerScreen(
     var showOverlaySheet by remember { mutableStateOf(false) }
     var showBroadcastSheet by remember { mutableStateOf(false) }
     var showStreamSheet by remember { mutableStateOf(false) }
+    var showUsbSheet by remember { mutableStateOf(false) }
+    var usbPromptDismissed by remember(attachedDeviceName, hasUsbPermission) { mutableStateOf(false) }
 
     var focusOffset by remember { mutableStateOf<Offset?>(null) }
     var showShutterFlash by remember { mutableStateOf(false) }
@@ -315,9 +327,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(captureSnapshotTrigger, attachedDeviceName, studioCameraState) {
+    LaunchedEffect(captureSnapshotTrigger, isUsbCaptureActive, studioCameraState) {
         captureSnapshotTrigger?.collect {
-            val bitmap = if (attachedDeviceName != null) {
+            val bitmap = if (isUsbCaptureActive) {
                 mjpegPlayer.captureLatestBitmap()
             } else {
                 studioCameraState.capturePrimaryBitmap()
@@ -370,9 +382,10 @@ fun PlayerScreen(
         showCameraSheet,
         showOverlaySheet,
         showBroadcastSheet,
-        showStreamSheet
+        showStreamSheet,
+        showUsbSheet
     ) {
-        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet && !showBroadcastSheet && !showStreamSheet) {
+        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet && !showBroadcastSheet && !showStreamSheet && !showUsbSheet) {
             delay(4000L)
             controlsVisible = false
         }
@@ -382,19 +395,19 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(attachedDeviceName, hasCameraPermission, sceneMode) {
+            .pointerInput(isUsbCaptureActive, hasCameraPermission, sceneMode) {
                 detectTapGestures { offset ->
                     controlsVisible = !controlsVisible
                     userTouchTimestamp = System.currentTimeMillis()
-                    if (attachedDeviceName == null && hasCameraPermission && sceneMode == SceneSlateMode.LIVE) {
+                    if (!isUsbCaptureActive && hasCameraPermission && sceneMode == SceneSlateMode.LIVE) {
                         studioCameraState.focusAt(offset.x, offset.y)
                         focusOffset = offset
                     }
                 }
             }
-            .pointerInput(attachedDeviceName) {
+            .pointerInput(isUsbCaptureActive) {
                 detectTransformGestures { _, _, zoomChange, _ ->
-                    if (attachedDeviceName == null && kotlin.math.abs(zoomChange - 1f) > 0.01f) {
+                    if (!isUsbCaptureActive && kotlin.math.abs(zoomChange - 1f) > 0.01f) {
                         studioCameraState.setZoom(studioCameraState.zoomRatio * zoomChange)
                         userTouchTimestamp = System.currentTimeMillis()
                     }
@@ -402,9 +415,9 @@ fun PlayerScreen(
             }
     ) {
         // 1. Primary Full-Screen View:
-        // - If USB capture card is connected: SurfaceView for MjpegPlayer
-        // - If NO USB capture card: Main Camera is rendered FULL SCREEN
-        if (attachedDeviceName != null) {
+        // - If USB capture card is connected AND USB permission is granted: SurfaceView for MjpegPlayer
+        // - Otherwise (no USB card, or awaiting USB permission): Main Camera stays rendered FULL SCREEN
+        if (isUsbCaptureActive) {
             val surfaceModifier = when (cameraLayout) {
                 CameraLayout.SPLIT_CAMERA_TOP -> Modifier
                     .fillMaxWidth()
@@ -574,9 +587,9 @@ fun PlayerScreen(
         }
 
         // 2. Secondary PiP View:
-        // - In USB mode: PiP displays the selected camera (cameraFront)
-        // - In Camera-only (no USB) mode: If user opts for PiP, PiP displays the OPPOSITE camera (!cameraFront)!
-        val showPip = if (attachedDeviceName != null) {
+        // - In USB active mode: PiP displays the selected camera (cameraFront)
+        // - In Camera-only / fallback mode: If user opts for PiP, PiP displays the OPPOSITE camera (!cameraFront)!
+        val showPip = if (isUsbCaptureActive) {
             cameraLayout != CameraLayout.OFF
         } else {
             cameraLayout != CameraLayout.OFF && cameraLayout != CameraLayout.FULL_SCREEN
@@ -631,7 +644,7 @@ fun PlayerScreen(
                     .background(Color(0xFF161B2C), cornerShape)
                     .clipToBounds()
             ) {
-                if (attachedDeviceName != null) {
+                if (isUsbCaptureActive) {
                     AndroidView(
                         factory = { ctx ->
                             (studioCameraState.secondaryPreviewView.parent as? android.view.ViewGroup)?.removeView(studioCameraState.secondaryPreviewView)
@@ -662,7 +675,7 @@ fun PlayerScreen(
                 }
 
                 // Quick Swap Lens chip on PiP when in dual-camera mode
-                if (attachedDeviceName == null && studioCameraState.isConcurrentSupported) {
+                if (!isUsbCaptureActive && studioCameraState.isConcurrentSupported) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.65f),
                         shape = CircleShape,
@@ -835,10 +848,105 @@ fun PlayerScreen(
             }
         }
 
+        // Floating USB Capture Permission Prompt Card when a USB capture device is plugged in without permission
+        if (isUsbAttached && !hasUsbPermission && !usbPromptDismissed) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF141928).copy(alpha = 0.96f)),
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp)
+                    .testTag("usb_permission_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF78350F)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Usb,
+                            contentDescription = "USB Capture Device",
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "USB Capture Device Detected",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "$attachedDeviceName is connected. Grant USB permission to switch from camera fallback to live HDMI capture.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            onRequestUsbPermission()
+                            userTouchTimestamp = System.currentTimeMillis()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2563EB),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("grant_usb_permission_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Usb,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Grant USB Permission",
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            usbPromptDismissed = true
+                            userTouchTimestamp = System.currentTimeMillis()
+                        },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF475569)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFCBD5E1)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dismiss_usb_prompt_button")
+                    ) {
+                        Text("Later (Keep Using Camera)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
         // Real-time HUD Performance Stats Overlay
         StatsOverlay(
             stats = stats,
-            resolution = if (attachedDeviceName != null) {
+            resolution = if (isUsbCaptureActive) {
                 "${currentQualityMode.targetWidth}x${currentQualityMode.targetHeight}"
             } else {
                 if (cameraLayout != CameraLayout.OFF && studioCameraState.isConcurrentSupported) {
@@ -878,7 +986,13 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(end = 8.dp)
+                    ) {
                         IconButton(
                             onClick = onNavigateBack,
                             modifier = Modifier
@@ -916,11 +1030,11 @@ fun PlayerScreen(
                             shape = RoundedCornerShape(20.dp),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (attachedDeviceName != null) Color(0xFF3B82F6) else Color(0xFF10B981)
+                                if (isUsbCaptureActive) Color(0xFF3B82F6) else Color(0xFF10B981)
                             ),
                             modifier = Modifier
                                 .clickable {
-                                    if (attachedDeviceName != null) {
+                                    if (isUsbCaptureActive) {
                                         showQualitySheet = true
                                         userTouchTimestamp = System.currentTimeMillis()
                                     } else {
@@ -935,14 +1049,72 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = if (attachedDeviceName != null) Icons.Default.Videocam else Icons.Default.Cameraswitch,
-                                    contentDescription = if (attachedDeviceName != null) "Quality mode" else "Flip Camera Lens",
-                                    tint = if (attachedDeviceName != null) Color(0xFF60A5FA) else Color(0xFF34D399),
+                                    imageVector = if (isUsbCaptureActive) Icons.Default.Videocam else Icons.Default.Cameraswitch,
+                                    contentDescription = if (isUsbCaptureActive) "Quality mode" else "Flip Camera Lens",
+                                    tint = if (isUsbCaptureActive) Color(0xFF60A5FA) else Color(0xFF34D399),
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (attachedDeviceName != null) currentQualityMode.label else "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}",
+                                    text = if (isUsbCaptureActive) currentQualityMode.label else "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // Persistent USB Capture / Grant USB Permission Status Pill
+                        Surface(
+                            color = when {
+                                isUsbAttached && !hasUsbPermission -> Color(0xFF78350F).copy(alpha = 0.92f)
+                                isUsbCaptureActive -> Color(0xFF065F46).copy(alpha = 0.92f)
+                                else -> Color(0xFF1E293B).copy(alpha = 0.9f)
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                when {
+                                    isUsbAttached && !hasUsbPermission -> Color(0xFFF59E0B)
+                                    isUsbCaptureActive -> Color(0xFF10B981)
+                                    else -> Color(0xFF60A5FA)
+                                }
+                            ),
+                            modifier = Modifier
+                                .clickable {
+                                    if (isUsbAttached && !hasUsbPermission) {
+                                        onRequestUsbPermission()
+                                    } else {
+                                        showUsbSheet = true
+                                    }
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                }
+                                .testTag("player_usb_status_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Usb,
+                                    contentDescription = "USB Capture Status",
+                                    tint = when {
+                                        isUsbAttached && !hasUsbPermission -> Color(0xFFFBBF24)
+                                        isUsbCaptureActive -> Color(0xFF34D399)
+                                        else -> Color(0xFF93C5FD)
+                                    },
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        isUsbAttached && !hasUsbPermission -> "Grant USB"
+                                        isUsbCaptureActive -> "USB HDMI"
+                                        else -> "USB Capture"
+                                    },
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold
@@ -1230,6 +1402,27 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            // USB Capture / Grant USB Permission pill
+                            ControlBarPill(
+                                icon = Icons.Default.Usb,
+                                label = when {
+                                    isUsbAttached && !hasUsbPermission -> "GRANT USB"
+                                    isUsbCaptureActive -> "USB HDMI"
+                                    else -> "USB"
+                                },
+                                isActive = isUsbCaptureActive,
+                                isAttention = isUsbAttached && !hasUsbPermission,
+                                onClick = {
+                                    if (isUsbAttached && !hasUsbPermission) {
+                                        onRequestUsbPermission()
+                                    } else {
+                                        showUsbSheet = true
+                                    }
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_usb_capture_button"
+                            )
+
                             // GO LIVE / ON AIR pill (opens YouTube & Streaming Sites RTMP setup sheet)
                             ControlBarPill(
                                 icon = Icons.Default.BroadcastOnPersonal,
@@ -1288,10 +1481,10 @@ fun PlayerScreen(
 
                             // Quality / Camera Lens button
                             ControlBarPill(
-                                icon = if (attachedDeviceName != null) Icons.Default.Videocam else Icons.Default.Cameraswitch,
-                                label = if (attachedDeviceName != null) currentQualityMode.id.uppercase() else if (cameraFront) "FRONT" else "BACK",
+                                icon = if (isUsbCaptureActive) Icons.Default.Videocam else Icons.Default.Cameraswitch,
+                                label = if (isUsbCaptureActive) currentQualityMode.id.uppercase() else if (cameraFront) "FRONT" else "BACK",
                                 onClick = {
-                                    if (attachedDeviceName != null) {
+                                    if (isUsbCaptureActive) {
                                         showQualitySheet = true
                                         userTouchTimestamp = System.currentTimeMillis()
                                     } else {
@@ -1305,7 +1498,7 @@ fun PlayerScreen(
                             // Camera & Pro Optics settings pill
                             ControlBarPill(
                                 icon = Icons.Default.CameraAlt,
-                                label = if (attachedDeviceName != null) {
+                                label = if (isUsbCaptureActive) {
                                     when (cameraLayout) {
                                         CameraLayout.OFF -> "CAM OFF"
                                         CameraLayout.FULL_SCREEN -> "CAM FULL"
@@ -1458,7 +1651,7 @@ fun PlayerScreen(
                 cameraAspectRatio = cameraAspectRatio,
                 cameraBorder = cameraBorder,
                 cameraFront = cameraFront,
-                hasUsbCapture = attachedDeviceName != null,
+                hasUsbCapture = isUsbCaptureActive,
                 isCameraOnly = isCameraOnly,
                 zoomRatio = studioCameraState.zoomRatio,
                 minZoomRatio = studioCameraState.minZoomRatio,
@@ -1554,6 +1747,28 @@ fun PlayerScreen(
                 }
             )
         }
+
+        // USB HDMI Capture & Permission Sheet
+        if (showUsbSheet) {
+            UsbCaptureSheet(
+                attachedDeviceName = attachedDeviceName,
+                deviceVendorId = attachedDeviceVendorId,
+                deviceProductId = attachedDeviceProductId,
+                hasUsbPermission = hasUsbPermission,
+                qualityLabel = currentQualityMode.label,
+                onRequestUsbPermission = onRequestUsbPermission,
+                onScanUsbDevices = onScanUsbDevices,
+                onOpenQualitySettings = {
+                    showQualitySheet = true
+                    userTouchTimestamp = System.currentTimeMillis()
+                },
+                onOpenFullSetupScreen = onOpenUsbSetupScreen,
+                onDismiss = {
+                    showUsbSheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                }
+            )
+        }
     }
 }
 
@@ -1563,19 +1778,25 @@ private fun ControlBarPill(
     label: String,
     isActive: Boolean = false,
     isWarning: Boolean = false,
+    isAttention: Boolean = false,
     onClick: () -> Unit,
     tag: String
 ) {
     Surface(
         color = when {
             isWarning -> Color(0xFF7F1D1D).copy(alpha = 0.8f)
+            isAttention -> Color(0xFF78350F).copy(alpha = 0.9f)
             isActive -> Color(0xFF2563EB).copy(alpha = 0.8f)
             else -> Color(0xFF0F172A).copy(alpha = 0.7f)
         },
         shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (isActive) Color(0xFF60A5FA) else Color(0xFF334155)
+            when {
+                isAttention -> Color(0xFFF59E0B)
+                isActive -> Color(0xFF60A5FA)
+                else -> Color(0xFF334155)
+            }
         ),
         modifier = Modifier
             .clickable(onClick = onClick)
@@ -1590,6 +1811,7 @@ private fun ControlBarPill(
                 contentDescription = null,
                 tint = when {
                     isWarning -> Color(0xFFFCA5A5)
+                    isAttention -> Color(0xFFFCD34D)
                     isActive -> Color(0xFF93C5FD)
                     else -> Color(0xFFCBD5E1)
                 },
