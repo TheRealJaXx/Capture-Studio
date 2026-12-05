@@ -49,17 +49,7 @@ object Protocol {
         val audioStreaming: Boolean = false,
         val buttonLabels: List<String> = listOf(
             "Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6"
-        ),
-        val isLiveStreaming: Boolean = false,
-        val streamPlatform: String = "YouTube Live",
-        val streamBitrateKbps: Int = 0,
-        val isRecording: Boolean = false,
-        val recordingDurationSec: Int = 0,
-        val lowerThirdVisible: Boolean = false,
-        val tickerVisible: Boolean = false,
-        val activeScene: String = "LIVE",
-        val overlayVisible: Boolean = false,
-        val gridGuidesVisible: Boolean = false
+        )
     )
 
     fun createHelloMessage(pin: String, token: String?): String {
@@ -92,16 +82,6 @@ object Protocol {
             val arr = JSONArray()
             state.buttonLabels.forEach { arr.put(it) }
             put("buttonLabels", arr)
-            put("isLiveStreaming", state.isLiveStreaming)
-            put("streamPlatform", state.streamPlatform)
-            put("streamBitrateKbps", state.streamBitrateKbps)
-            put("isRecording", state.isRecording)
-            put("recordingDurationSec", state.recordingDurationSec)
-            put("lowerThirdVisible", state.lowerThirdVisible)
-            put("tickerVisible", state.tickerVisible)
-            put("activeScene", state.activeScene)
-            put("overlayVisible", state.overlayVisible)
-            put("gridGuidesVisible", state.gridGuidesVisible)
         }.toString()
     }
 
@@ -124,17 +104,7 @@ object Protocol {
             micAvailable = json.optBoolean("micAvailable", true),
             localMonitor = json.optBoolean("localMonitor", true),
             audioStreaming = json.optBoolean("audioStreaming", false),
-            buttonLabels = buttonLabels,
-            isLiveStreaming = json.optBoolean("isLiveStreaming", false),
-            streamPlatform = json.optString("streamPlatform", "YouTube Live"),
-            streamBitrateKbps = json.optInt("streamBitrateKbps", 0),
-            isRecording = json.optBoolean("isRecording", false),
-            recordingDurationSec = json.optInt("recordingDurationSec", 0),
-            lowerThirdVisible = json.optBoolean("lowerThirdVisible", false),
-            tickerVisible = json.optBoolean("tickerVisible", false),
-            activeScene = json.optString("activeScene", "LIVE"),
-            overlayVisible = json.optBoolean("overlayVisible", false),
-            gridGuidesVisible = json.optBoolean("gridGuidesVisible", false)
+            buttonLabels = buttonLabels
         )
     }
 

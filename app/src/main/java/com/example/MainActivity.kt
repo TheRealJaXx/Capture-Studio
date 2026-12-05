@@ -1,9 +1,7 @@
 package com.example
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -15,13 +13,11 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.capture.ScreenRecordingService
 import com.example.ui.ConnectScreen
 import com.example.ui.CurrentScreen
 import com.example.ui.MainViewModel
@@ -66,30 +62,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val screenCaptureLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == RESULT_OK && data != null) {
-            val metrics = resources.displayMetrics
-            val audioGranted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-            ScreenRecordingService.startRecording(
-                context = this,
-                resultCode = result.resultCode,
-                data = data,
-                width = metrics.widthPixels,
-                height = metrics.heightPixels,
-                dpi = metrics.densityDpi,
-                recordAudio = audioGranted
-            )
-        } else {
-            Toast.makeText(this, "Screen recording permission cancelled.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.install(this)
@@ -117,13 +89,6 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         viewModel.toastMessageEvent.collect { msg ->
                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-
-                    LaunchedEffect(Unit) {
-                        viewModel.requestMediaProjectionEvent.collect {
-                            val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                            screenCaptureLauncher.launch(mgr.createScreenCaptureIntent())
                         }
                     }
 
@@ -275,7 +240,6 @@ class MainActivity : ComponentActivity() {
                                 onToggleCameraBorder = {
                                     viewModel.toggleCameraBorder()
                                 },
-                                isCameraOnly = uiState.isCameraOnly,
                                 attachedDeviceName = uiState.attachedDevice?.productName?.takeIf { it.isNotBlank() }
                                     ?: uiState.attachedDevice?.deviceName,
                                 hasUsbPermission = uiState.hasUsbPermission,
@@ -290,95 +254,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenUsbSetupScreen = {
                                     viewModel.navigateToConnect()
                                 },
-                                onSwitchToCaptureMode = {
-                                    viewModel.switchToCaptureMode()
-                                },
                                 onNavigateToStart = {
                                     viewModel.navigateToStart()
-                                },
-                                liveStreamStatus = uiState.liveStreamStatus,
-                                isLiveStreaming = uiState.isLiveStreaming,
-                                streamingPlatform = uiState.streamPlatform,
-                                streamServerUrl = uiState.streamServerUrl,
-                                streamKey = uiState.streamKey,
-                                streamPreset = uiState.streamPreset,
-                                streamBitrateKbps = uiState.streamBitrateKbps,
-                                streamElapsedSec = uiState.streamElapsedSec,
-                                streamError = uiState.streamError,
-                                openStreamSetupTrigger = viewModel.openStreamSetupEvent,
-                                isRecording = uiState.isRecording,
-                                recordingDurationSec = uiState.recordingDurationSec,
-                                sceneMode = uiState.sceneMode,
-                                countdownSec = uiState.countdownSec,
-                                streamTitle = uiState.streamTitle,
-                                lowerThirdVisible = uiState.lowerThirdVisible,
-                                lowerThirdTitle = uiState.lowerThirdTitle,
-                                lowerThirdSubtitle = uiState.lowerThirdSubtitle,
-                                lowerThirdAccent = uiState.lowerThirdAccent,
-                                tickerVisible = uiState.tickerVisible,
-                                tickerText = uiState.tickerText,
-                                gridGuidesVisible = uiState.gridGuidesVisible,
-                                colorLook = uiState.colorLook,
-                                captureSnapshotTrigger = viewModel.captureSnapshotEvent,
-                                onSelectStreamingPlatform = { platform ->
-                                    viewModel.selectStreamingPlatform(platform)
-                                },
-                                onUpdateStreamServerUrl = { url ->
-                                    viewModel.updateStreamServerUrl(url)
-                                },
-                                onUpdateStreamKey = { key ->
-                                    viewModel.updateStreamKey(key)
-                                },
-                                onSelectStreamPreset = { preset ->
-                                    viewModel.selectStreamPreset(preset)
-                                },
-                                onClearStreamError = {
-                                    viewModel.clearStreamError()
-                                },
-                                onToggleLiveStream = {
-                                    viewModel.toggleLiveStream()
-                                },
-                                onPushStreamBitmap = { bmp ->
-                                    viewModel.pushLiveStreamBitmap(bmp)
-                                },
-                                onToggleRecording = {
-                                    viewModel.toggleRecording()
-                                },
-                                onSelectScene = { mode ->
-                                    viewModel.setSceneMode(mode)
-                                },
-                                onSetCountdownMinutes = { mins ->
-                                    viewModel.setCountdownMinutes(mins)
-                                },
-                                onToggleLowerThird = {
-                                    viewModel.toggleLowerThird()
-                                },
-                                onUpdateLowerThirdTitle = { title ->
-                                    viewModel.updateLowerThirdTitle(title)
-                                },
-                                onUpdateLowerThirdSubtitle = { sub ->
-                                    viewModel.updateLowerThirdSubtitle(sub)
-                                },
-                                onSelectLowerThirdAccent = { accent ->
-                                    viewModel.selectLowerThirdAccent(accent)
-                                },
-                                onToggleTicker = {
-                                    viewModel.toggleTicker()
-                                },
-                                onUpdateTickerText = { txt ->
-                                    viewModel.updateTickerText(txt)
-                                },
-                                onToggleGridGuides = {
-                                    viewModel.toggleGridGuides()
-                                },
-                                onSelectColorLook = { look ->
-                                    viewModel.setColorLook(look)
-                                },
-                                onTriggerSnapshot = {
-                                    viewModel.triggerSnapshot()
-                                },
-                                onSnapshotFeedback = { msg ->
-                                    viewModel.notifySnapshotSaved(msg)
                                 }
                             )
                         }
@@ -449,6 +326,13 @@ class MainActivity : ComponentActivity() {
 
         if (permissionsToRequest.isNotEmpty()) {
             requestPermissionsLauncher.launch(permissionsToRequest.toTypedArray())
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (com.example.ui.isEulaAccepted(this)) {
+            viewModel.refreshUsbOnResume()
         }
     }
 }

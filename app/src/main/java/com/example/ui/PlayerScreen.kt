@@ -3,10 +3,6 @@ package com.example.ui
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.RenderEffect
-import android.os.Build
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -14,12 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -28,12 +18,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -53,22 +41,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BorderStyle
-import androidx.compose.material.icons.filled.BroadcastOnPersonal
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
@@ -100,7 +83,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -118,18 +100,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.audio.AudioInputDevice
 import com.example.capture.QualityMode
-import com.example.capture.SnapshotManager
 import com.example.capture.UvcCaptureEngine
-import com.example.net.LiveStreamStatus
-import com.example.net.StreamPreset
-import com.example.net.StreamingPlatform
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.withContext
 
 @Composable
 fun PlayerScreen(
@@ -181,7 +156,6 @@ fun PlayerScreen(
     onCycleCameraAspectRatio: () -> Unit = {},
     onSelectCameraAspectRatio: (CameraAspectRatio) -> Unit = {},
     onToggleCameraBorder: () -> Unit = {},
-    isCameraOnly: Boolean = false,
     attachedDeviceName: String? = null,
     hasUsbPermission: Boolean = false,
     attachedDeviceVendorId: Int? = null,
@@ -189,53 +163,7 @@ fun PlayerScreen(
     onRequestUsbPermission: () -> Unit = {},
     onScanUsbDevices: () -> Unit = {},
     onOpenUsbSetupScreen: () -> Unit = {},
-    onSwitchToCaptureMode: () -> Unit = {},
-    onNavigateToStart: () -> Unit = {},
-    // Pro Broadcast, RTMP/RTMPS Live Stream, Screen Recording, Snapshot & Graphics
-    liveStreamStatus: LiveStreamStatus = LiveStreamStatus.IDLE,
-    isLiveStreaming: Boolean = false,
-    streamingPlatform: StreamingPlatform = StreamingPlatform.YOUTUBE,
-    streamServerUrl: String = StreamingPlatform.YOUTUBE.defaultServerUrl,
-    streamKey: String = "",
-    streamPreset: StreamPreset = StreamPreset.P720_4500,
-    streamBitrateKbps: Int = 0,
-    streamElapsedSec: Int = 0,
-    streamError: String? = null,
-    openStreamSetupTrigger: SharedFlow<Unit>? = null,
-    isRecording: Boolean = false,
-    recordingDurationSec: Int = 0,
-    sceneMode: SceneSlateMode = SceneSlateMode.LIVE,
-    countdownSec: Int = 300,
-    streamTitle: String = "Capture Studio Live",
-    lowerThirdVisible: Boolean = false,
-    lowerThirdTitle: String = "Capture Studio Host",
-    lowerThirdSubtitle: String = "@CaptureStudio • Live",
-    lowerThirdAccent: LowerThirdAccent = LowerThirdAccent.ELECTRIC_BLUE,
-    tickerVisible: Boolean = false,
-    tickerText: String = "",
-    gridGuidesVisible: Boolean = false,
-    colorLook: CameraColorLook = CameraColorLook.NATURAL,
-    captureSnapshotTrigger: SharedFlow<Unit>? = null,
-    onSelectStreamingPlatform: (StreamingPlatform) -> Unit = {},
-    onUpdateStreamServerUrl: (String) -> Unit = {},
-    onUpdateStreamKey: (String) -> Unit = {},
-    onSelectStreamPreset: (StreamPreset) -> Unit = {},
-    onClearStreamError: () -> Unit = {},
-    onToggleLiveStream: () -> Unit = {},
-    onPushStreamBitmap: (Bitmap) -> Unit = {},
-    onToggleRecording: () -> Unit = {},
-    onSelectScene: (SceneSlateMode) -> Unit = {},
-    onSetCountdownMinutes: (Int) -> Unit = {},
-    onToggleLowerThird: () -> Unit = {},
-    onUpdateLowerThirdTitle: (String) -> Unit = {},
-    onUpdateLowerThirdSubtitle: (String) -> Unit = {},
-    onSelectLowerThirdAccent: (LowerThirdAccent) -> Unit = {},
-    onToggleTicker: () -> Unit = {},
-    onUpdateTickerText: (String) -> Unit = {},
-    onToggleGridGuides: () -> Unit = {},
-    onSelectColorLook: (CameraColorLook) -> Unit = {},
-    onTriggerSnapshot: () -> Unit = {},
-    onSnapshotFeedback: (String) -> Unit = {}
+    onNavigateToStart: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -252,42 +180,21 @@ fun PlayerScreen(
         hasCameraPermission = isGranted
     }
 
+    var usbPromptDismissed by remember(attachedDeviceName, hasUsbPermission) { mutableStateOf(false) }
+
     val isUsbAttached = attachedDeviceName != null
     val isUsbCaptureActive = isUsbAttached && hasUsbPermission
-    val streamActive = liveStreamStatus == LiveStreamStatus.CONNECTING || liveStreamStatus == LiveStreamStatus.LIVE
+    val isCaptureCardPrimary = isUsbCaptureActive || (isUsbAttached && !usbPromptDismissed)
 
     val studioCameraState = rememberStudioCameraState(
-        hasUsbCapture = isUsbCaptureActive,
+        hasUsbCapture = isCaptureCardPrimary,
         mainFront = cameraFront,
-        cameraLayout = cameraLayout,
-        hasCameraPermission = hasCameraPermission,
-        isLiveStreaming = streamActive
+        cameraLayout = if (isCaptureCardPrimary && !isUsbCaptureActive) CameraLayout.OFF else cameraLayout,
+        hasCameraPermission = hasCameraPermission
     )
 
-    DisposableEffect(studioCameraState, isUsbCaptureActive, streamActive) {
-        studioCameraState.onAnalysisBitmapReady = if (!isUsbCaptureActive && streamActive) {
-            { bmp -> onPushStreamBitmap(bmp) }
-        } else {
-            null
-        }
-        onDispose {
-            studioCameraState.onAnalysisBitmapReady = null
-        }
-    }
-
-    LaunchedEffect(colorLook, studioCameraState) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val matrix = colorLook.toComposeColorMatrix()
-            val effect = matrix?.let {
-                RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(it.values))
-            }
-            studioCameraState.primaryPreviewView.setRenderEffect(effect)
-            studioCameraState.secondaryPreviewView.setRenderEffect(effect)
-        }
-    }
-
-    LaunchedEffect(isUsbCaptureActive) {
-        if (!hasCameraPermission && !isUsbCaptureActive) {
+    LaunchedEffect(isCaptureCardPrimary, cameraLayout) {
+        if (!hasCameraPermission && (!isCaptureCardPrimary || cameraLayout != CameraLayout.OFF)) {
             requestCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
@@ -304,55 +211,7 @@ fun PlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showCameraSheet by remember { mutableStateOf(false) }
     var showOverlaySheet by remember { mutableStateOf(false) }
-    var showBroadcastSheet by remember { mutableStateOf(false) }
-    var showStreamSheet by remember { mutableStateOf(false) }
     var showUsbSheet by remember { mutableStateOf(false) }
-    var usbPromptDismissed by remember(attachedDeviceName, hasUsbPermission) { mutableStateOf(false) }
-
-    var focusOffset by remember { mutableStateOf<Offset?>(null) }
-    var showShutterFlash by remember { mutableStateOf(false) }
-
-    LaunchedEffect(openStreamSetupTrigger) {
-        openStreamSetupTrigger?.collect {
-            showStreamSheet = true
-            controlsVisible = true
-            userTouchTimestamp = System.currentTimeMillis()
-        }
-    }
-
-    LaunchedEffect(focusOffset) {
-        if (focusOffset != null) {
-            delay(1100L)
-            focusOffset = null
-        }
-    }
-
-    LaunchedEffect(captureSnapshotTrigger, isUsbCaptureActive, studioCameraState) {
-        captureSnapshotTrigger?.collect {
-            val bitmap = if (isUsbCaptureActive) {
-                mjpegPlayer.captureLatestBitmap()
-            } else {
-                studioCameraState.capturePrimaryBitmap()
-            }
-            if (bitmap != null) {
-                showShutterFlash = true
-                val result = withContext(Dispatchers.IO) {
-                    val saved = SnapshotManager.saveBitmap(context, bitmap)
-                    bitmap.recycle()
-                    saved
-                }
-                delay(120L)
-                showShutterFlash = false
-                if (result.success) {
-                    onSnapshotFeedback("Snapshot saved: ${result.displayName}")
-                } else {
-                    onSnapshotFeedback(result.error ?: "Snapshot failed")
-                }
-            } else {
-                onSnapshotFeedback("No active video frame to capture")
-            }
-        }
-    }
 
     // Keep screen on and apply immersive fullscreen mode
     DisposableEffect(Unit) {
@@ -381,11 +240,9 @@ fun PlayerScreen(
         showAudioSheet,
         showCameraSheet,
         showOverlaySheet,
-        showBroadcastSheet,
-        showStreamSheet,
         showUsbSheet
     ) {
-        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet && !showBroadcastSheet && !showStreamSheet && !showUsbSheet) {
+        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet && !showUsbSheet) {
             delay(4000L)
             controlsVisible = false
         }
@@ -395,28 +252,17 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(isUsbCaptureActive, hasCameraPermission, sceneMode) {
-                detectTapGestures { offset ->
+            .pointerInput(Unit) {
+                detectTapGestures {
                     controlsVisible = !controlsVisible
                     userTouchTimestamp = System.currentTimeMillis()
-                    if (!isUsbCaptureActive && hasCameraPermission && sceneMode == SceneSlateMode.LIVE) {
-                        studioCameraState.focusAt(offset.x, offset.y)
-                        focusOffset = offset
-                    }
-                }
-            }
-            .pointerInput(isUsbCaptureActive) {
-                detectTransformGestures { _, _, zoomChange, _ ->
-                    if (!isUsbCaptureActive && kotlin.math.abs(zoomChange - 1f) > 0.01f) {
-                        studioCameraState.setZoom(studioCameraState.zoomRatio * zoomChange)
-                        userTouchTimestamp = System.currentTimeMillis()
-                    }
                 }
             }
     ) {
         // 1. Primary Full-Screen View:
-        // - If USB capture card is connected AND USB permission is granted: SurfaceView for MjpegPlayer
-        // - Otherwise (no USB card, or awaiting USB permission): Main Camera stays rendered FULL SCREEN
+        // - If USB capture card is connected AND USB permission is granted: SurfaceView for MjpegPlayer (always primary)
+        // - If USB capture card is detected and awaiting permission: dark capture standby view
+        // - Otherwise (no capture card, or user explicitly dismissed USB prompt): Main Camera FULL SCREEN
         if (isUsbCaptureActive) {
             val surfaceModifier = when (cameraLayout) {
                 CameraLayout.SPLIT_CAMERA_TOP -> Modifier
@@ -430,33 +276,38 @@ fun PlayerScreen(
                 else -> Modifier.fillMaxSize()
             }
 
-            if (cameraLayout != CameraLayout.FULL_SCREEN) {
-                AndroidView(
-                    factory = { ctx ->
-                        SurfaceView(ctx).apply {
-                            holder.addCallback(object : SurfaceHolder.Callback {
-                                override fun surfaceCreated(holder: SurfaceHolder) {
-                                    mjpegPlayer.onSurfaceCreated(holder)
-                                }
+            AndroidView(
+                factory = { ctx ->
+                    SurfaceView(ctx).apply {
+                        holder.addCallback(object : SurfaceHolder.Callback {
+                            override fun surfaceCreated(holder: SurfaceHolder) {
+                                mjpegPlayer.onSurfaceCreated(holder)
+                            }
 
-                                override fun surfaceChanged(
-                                    holder: SurfaceHolder,
-                                    format: Int,
-                                    width: Int,
-                                    height: Int
-                                ) {
-                                    mjpegPlayer.onSurfaceChanged(holder, width, height)
-                                }
+                            override fun surfaceChanged(
+                                holder: SurfaceHolder,
+                                format: Int,
+                                width: Int,
+                                height: Int
+                            ) {
+                                mjpegPlayer.onSurfaceChanged(holder, width, height)
+                            }
 
-                                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                    mjpegPlayer.onSurfaceDestroyed()
-                                }
-                            })
-                        }
-                    },
-                    modifier = surfaceModifier.testTag("surface_player_view")
-                )
-            }
+                            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                mjpegPlayer.onSurfaceDestroyed()
+                            }
+                        })
+                    }
+                },
+                modifier = surfaceModifier.testTag("surface_player_view")
+            )
+        } else if (isCaptureCardPrimary) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A0F1D))
+                    .testTag("usb_primary_standby_view")
+            )
         } else {
             // Main camera is full screen when no USB device is connected
             val mainCameraModifier = when (cameraLayout) {
@@ -577,7 +428,7 @@ fun PlayerScreen(
                 }
             } else {
                 AndroidView(
-                    factory = { ctx ->
+                    factory = {
                         (studioCameraState.primaryPreviewView.parent as? android.view.ViewGroup)?.removeView(studioCameraState.primaryPreviewView)
                         studioCameraState.primaryPreviewView
                     },
@@ -587,10 +438,10 @@ fun PlayerScreen(
         }
 
         // 2. Secondary PiP View:
-        // - In USB active mode: PiP displays the selected camera (cameraFront)
-        // - In Camera-only / fallback mode: If user opts for PiP, PiP displays the OPPOSITE camera (!cameraFront)!
-        val showPip = if (isUsbCaptureActive) {
-            cameraLayout != CameraLayout.OFF
+        // - In USB active mode: PiP displays the selected camera (cameraFront), never overriding primary USB full screen
+        // - In Camera fallback mode: If user opts for PiP, PiP displays the OPPOSITE camera (!cameraFront)!
+        val showPip = if (isCaptureCardPrimary) {
+            isUsbCaptureActive && cameraLayout != CameraLayout.OFF && cameraLayout != CameraLayout.FULL_SCREEN
         } else {
             cameraLayout != CameraLayout.OFF && cameraLayout != CameraLayout.FULL_SCREEN
         }
@@ -646,7 +497,7 @@ fun PlayerScreen(
             ) {
                 if (isUsbCaptureActive) {
                     AndroidView(
-                        factory = { ctx ->
+                        factory = {
                             (studioCameraState.secondaryPreviewView.parent as? android.view.ViewGroup)?.removeView(studioCameraState.secondaryPreviewView)
                             studioCameraState.secondaryPreviewView
                         },
@@ -657,7 +508,7 @@ fun PlayerScreen(
                 } else {
                     if (studioCameraState.isConcurrentSupported) {
                         AndroidView(
-                            factory = { ctx ->
+                            factory = {
                                 (studioCameraState.secondaryPreviewView.parent as? android.view.ViewGroup)?.removeView(studioCameraState.secondaryPreviewView)
                                 studioCameraState.secondaryPreviewView
                             },
@@ -711,143 +562,6 @@ fun PlayerScreen(
             onTransformChanged = onOverlayTransformChanged
         )
 
-        // Pro Broadcast Graphics & Framing Layers
-        BroadcastSafeGuidesOverlay(visible = gridGuidesVisible)
-
-        SceneSlateOverlay(
-            scene = sceneMode,
-            countdownSec = countdownSec,
-            streamTitle = streamTitle
-        )
-
-        FocusReticleOverlay(focusOffset = focusOffset)
-
-        LowerThirdBanner(
-            visible = lowerThirdVisible,
-            title = lowerThirdTitle,
-            subtitle = lowerThirdSubtitle,
-            accent = lowerThirdAccent,
-            isLive = isLiveStreaming,
-            hasTickerBelow = tickerVisible
-        )
-
-        ScrollingNewsTicker(
-            visible = tickerVisible,
-            text = tickerText,
-            accent = lowerThirdAccent
-        )
-
-        // Camera shutter flash feedback on snapshot
-        if (showShutterFlash) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.White.copy(alpha = 0.72f))
-            )
-        }
-
-        // Persistent Always-On Tally Badges (ON AIR + REC timer)
-        if (streamActive || isRecording) {
-            val tallyInfinite = rememberInfiniteTransition(label = "tally")
-            val tallyAlpha by tallyInfinite.animateFloat(
-                initialValue = 1f,
-                targetValue = 0.3f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(800, easing = LinearEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "tally_alpha"
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = if (controlsVisible) 68.dp else 16.dp, start = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (streamActive) {
-                    val isConn = liveStreamStatus == LiveStreamStatus.CONNECTING
-                    val tallyText = if (isConn) {
-                        "CONNECTING • ${streamingPlatform.shortLabel}..."
-                    } else {
-                        String.format(
-                            "ON AIR • %s • %d kbps • %02d:%02d",
-                            streamingPlatform.shortLabel,
-                            streamBitrateKbps,
-                            streamElapsedSec / 60,
-                            streamElapsedSec % 60
-                        )
-                    }
-                    Surface(
-                        color = if (isConn) Color(0xFFD97706).copy(alpha = 0.92f) else Color(0xFFDC2626).copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .clickable {
-                                showStreamSheet = true
-                                userTouchTimestamp = System.currentTimeMillis()
-                            }
-                            .testTag("player_on_air_tally")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = tallyAlpha))
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = tallyText,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 10.sp
-                                )
-                            )
-                        }
-                    }
-                }
-                if (isRecording) {
-                    Surface(
-                        color = Color(0xFF0F172A).copy(alpha = 0.90f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444)),
-                        modifier = Modifier
-                            .clickable {
-                                onToggleRecording()
-                                userTouchTimestamp = System.currentTimeMillis()
-                            }
-                            .testTag("player_rec_tally")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFEF4444).copy(alpha = tallyAlpha))
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = String.format("REC %02d:%02d", recordingDurationSec / 60, recordingDurationSec % 60),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Floating USB Capture Permission Prompt Card when a USB capture device is plugged in without permission
         if (isUsbAttached && !hasUsbPermission && !usbPromptDismissed) {
             Card(
@@ -889,7 +603,7 @@ fun PlayerScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "$attachedDeviceName is connected. Grant USB permission to switch from camera fallback to live HDMI capture.",
+                        text = "$attachedDeviceName is connected. Grant USB permission to show your capture card full screen.",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = Color(0xFFCBD5E1),
                             fontSize = 12.sp
@@ -946,14 +660,12 @@ fun PlayerScreen(
         // Real-time HUD Performance Stats Overlay
         StatsOverlay(
             stats = stats,
-            resolution = if (isUsbCaptureActive) {
-                "${currentQualityMode.targetWidth}x${currentQualityMode.targetHeight}"
-            } else {
-                if (cameraLayout != CameraLayout.OFF && studioCameraState.isConcurrentSupported) {
+            resolution = when {
+                isUsbCaptureActive -> "${currentQualityMode.targetWidth}x${currentQualityMode.targetHeight}"
+                isCaptureCardPrimary -> "USB CAPTURE"
+                cameraLayout != CameraLayout.OFF && studioCameraState.isConcurrentSupported ->
                     "DUAL CAM: ${if (cameraFront) "FRONT+BACK" else "BACK+FRONT"}"
-                } else {
-                    "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}"
-                }
+                else -> "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}"
             },
             isVisible = isStatsOverlayVisible,
             modifier = Modifier
@@ -1030,17 +742,20 @@ fun PlayerScreen(
                             shape = RoundedCornerShape(20.dp),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (isUsbCaptureActive) Color(0xFF3B82F6) else Color(0xFF10B981)
+                                when {
+                                    isUsbCaptureActive -> Color(0xFF3B82F6)
+                                    isCaptureCardPrimary -> Color(0xFFF59E0B)
+                                    else -> Color(0xFF10B981)
+                                }
                             ),
                             modifier = Modifier
                                 .clickable {
-                                    if (isUsbCaptureActive) {
-                                        showQualitySheet = true
-                                        userTouchTimestamp = System.currentTimeMillis()
-                                    } else {
-                                        onFlipCamera()
-                                        userTouchTimestamp = System.currentTimeMillis()
+                                    when {
+                                        isUsbCaptureActive -> showQualitySheet = true
+                                        isCaptureCardPrimary -> onRequestUsbPermission()
+                                        else -> onFlipCamera()
                                     }
+                                    userTouchTimestamp = System.currentTimeMillis()
                                 }
                                 .testTag("player_mode_pill")
                         ) {
@@ -1049,14 +764,30 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = if (isUsbCaptureActive) Icons.Default.Videocam else Icons.Default.Cameraswitch,
-                                    contentDescription = if (isUsbCaptureActive) "Quality mode" else "Flip Camera Lens",
-                                    tint = if (isUsbCaptureActive) Color(0xFF60A5FA) else Color(0xFF34D399),
+                                    imageVector = when {
+                                        isUsbCaptureActive -> Icons.Default.Videocam
+                                        isCaptureCardPrimary -> Icons.Default.Usb
+                                        else -> Icons.Default.Cameraswitch
+                                    },
+                                    contentDescription = when {
+                                        isUsbCaptureActive -> "Quality mode"
+                                        isCaptureCardPrimary -> "Grant USB Permission"
+                                        else -> "Flip Camera Lens"
+                                    },
+                                    tint = when {
+                                        isUsbCaptureActive -> Color(0xFF60A5FA)
+                                        isCaptureCardPrimary -> Color(0xFFFBBF24)
+                                        else -> Color(0xFF34D399)
+                                    },
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isUsbCaptureActive) currentQualityMode.label else "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}",
+                                    text = when {
+                                        isUsbCaptureActive -> currentQualityMode.label
+                                        isCaptureCardPrimary -> "USB CAPTURE"
+                                        else -> "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold
@@ -1423,85 +1154,27 @@ fun PlayerScreen(
                                 tag = "bar_usb_capture_button"
                             )
 
-                            // GO LIVE / ON AIR pill (opens YouTube & Streaming Sites RTMP setup sheet)
-                            ControlBarPill(
-                                icon = Icons.Default.BroadcastOnPersonal,
-                                label = when (liveStreamStatus) {
-                                    LiveStreamStatus.LIVE -> "ON AIR"
-                                    LiveStreamStatus.CONNECTING -> "CONN..."
-                                    else -> "GO LIVE"
-                                },
-                                isActive = liveStreamStatus == LiveStreamStatus.CONNECTING,
-                                isWarning = liveStreamStatus == LiveStreamStatus.LIVE,
-                                onClick = {
-                                    showStreamSheet = true
-                                    userTouchTimestamp = System.currentTimeMillis()
-                                },
-                                tag = "bar_go_live_toggle"
-                            )
-
-                            // Screen + Audio Recording pill
-                            ControlBarPill(
-                                icon = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-                                label = if (isRecording) {
-                                    String.format("%02d:%02d", recordingDurationSec / 60, recordingDurationSec % 60)
-                                } else {
-                                    "REC"
-                                },
-                                isWarning = isRecording,
-                                onClick = {
-                                    onToggleRecording()
-                                    userTouchTimestamp = System.currentTimeMillis()
-                                },
-                                tag = "bar_record_toggle"
-                            )
-
-                            // Broadcast Studio Graphics (Scenes, Lower Thirds, Ticker, Color Look)
-                            ControlBarPill(
-                                icon = Icons.Default.AutoAwesome,
-                                label = "GFX",
-                                isActive = lowerThirdVisible || tickerVisible || gridGuidesVisible || sceneMode != SceneSlateMode.LIVE || colorLook != CameraColorLook.NATURAL,
-                                onClick = {
-                                    showBroadcastSheet = true
-                                    userTouchTimestamp = System.currentTimeMillis()
-                                },
-                                tag = "bar_broadcast_gfx_toggle"
-                            )
-
-                            // 1-Tap Freeze-Frame Snapshot pill
-                            ControlBarPill(
-                                icon = Icons.Default.PhotoCamera,
-                                label = "SNAP",
-                                onClick = {
-                                    onTriggerSnapshot()
-                                    userTouchTimestamp = System.currentTimeMillis()
-                                },
-                                tag = "bar_snapshot_button"
-                            )
-
                             // Quality / Camera Lens button
                             ControlBarPill(
-                                icon = if (isUsbCaptureActive) Icons.Default.Videocam else Icons.Default.Cameraswitch,
-                                label = if (isUsbCaptureActive) currentQualityMode.id.uppercase() else if (cameraFront) "FRONT" else "BACK",
+                                icon = if (isCaptureCardPrimary) Icons.Default.Videocam else Icons.Default.Cameraswitch,
+                                label = if (isCaptureCardPrimary) currentQualityMode.id.uppercase() else if (cameraFront) "FRONT" else "BACK",
                                 onClick = {
-                                    if (isUsbCaptureActive) {
-                                        showQualitySheet = true
-                                        userTouchTimestamp = System.currentTimeMillis()
-                                    } else {
-                                        onFlipCamera()
-                                        userTouchTimestamp = System.currentTimeMillis()
+                                    when {
+                                        isUsbCaptureActive -> showQualitySheet = true
+                                        isCaptureCardPrimary -> onRequestUsbPermission()
+                                        else -> onFlipCamera()
                                     }
+                                    userTouchTimestamp = System.currentTimeMillis()
                                 },
                                 tag = "open_quality_sheet_button"
                             )
 
-                            // Camera & Pro Optics settings pill
+                            // Camera PiP settings pill
                             ControlBarPill(
                                 icon = Icons.Default.CameraAlt,
-                                label = if (isUsbCaptureActive) {
+                                label = if (isCaptureCardPrimary) {
                                     when (cameraLayout) {
-                                        CameraLayout.OFF -> "CAM OFF"
-                                        CameraLayout.FULL_SCREEN -> "CAM FULL"
+                                        CameraLayout.OFF, CameraLayout.FULL_SCREEN -> "CAM OFF"
                                         else -> "CAM ${cameraPipSize.label.uppercase()} ${cameraAspectRatio.label}"
                                     }
                                 } else {
@@ -1511,7 +1184,11 @@ fun PlayerScreen(
                                         else -> "PIP (${if (!cameraFront) "FRONT" else "BACK"})"
                                     }
                                 },
-                                isActive = cameraLayout != CameraLayout.OFF,
+                                isActive = if (isCaptureCardPrimary) {
+                                    cameraLayout != CameraLayout.OFF && cameraLayout != CameraLayout.FULL_SCREEN
+                                } else {
+                                    cameraLayout != CameraLayout.OFF
+                                },
                                 onClick = {
                                     showCameraSheet = true
                                     userTouchTimestamp = System.currentTimeMillis()
@@ -1643,7 +1320,7 @@ fun PlayerScreen(
             )
         }
 
-        // Camera Settings Sheet (with Pro Optics)
+        // Camera Settings Sheet
         if (showCameraSheet) {
             CameraSettingsSheet(
                 cameraLayout = cameraLayout,
@@ -1651,26 +1328,12 @@ fun PlayerScreen(
                 cameraAspectRatio = cameraAspectRatio,
                 cameraBorder = cameraBorder,
                 cameraFront = cameraFront,
-                hasUsbCapture = isUsbCaptureActive,
-                isCameraOnly = isCameraOnly,
-                zoomRatio = studioCameraState.zoomRatio,
-                minZoomRatio = studioCameraState.minZoomRatio,
-                maxZoomRatio = studioCameraState.maxZoomRatio,
-                exposureIndex = studioCameraState.exposureIndex,
-                minExposureIndex = studioCameraState.minExposureIndex,
-                maxExposureIndex = studioCameraState.maxExposureIndex,
-                torchEnabled = studioCameraState.torchEnabled,
-                hasFlashUnit = studioCameraState.hasFlashUnit,
-                colorLook = colorLook,
+                hasUsbCapture = isCaptureCardPrimary,
                 onSelectLayout = onSelectCameraLayout,
                 onSelectSize = onSelectCameraPipSize,
                 onSelectAspectRatio = onSelectCameraAspectRatio,
                 onToggleBorder = { onToggleCameraBorder() },
                 onFlipCamera = onFlipCamera,
-                onZoomChange = { studioCameraState.setZoom(it) },
-                onExposureChange = { studioCameraState.setExposure(it) },
-                onToggleTorch = { studioCameraState.setTorch(it) },
-                onSelectColorLook = onSelectColorLook,
                 onDismiss = {
                     showCameraSheet = false
                     userTouchTimestamp = System.currentTimeMillis()
@@ -1689,60 +1352,6 @@ fun PlayerScreen(
                 onClearOverlay = onClearOverlay,
                 onDismiss = {
                     showOverlaySheet = false
-                    userTouchTimestamp = System.currentTimeMillis()
-                }
-            )
-        }
-
-        // Broadcast Studio Graphics Sheet (Scenes, Lower Thirds, Ticker, Color Look, Guides)
-        if (showBroadcastSheet) {
-            BroadcastStudioSheet(
-                sceneMode = sceneMode,
-                countdownSec = countdownSec,
-                lowerThirdVisible = lowerThirdVisible,
-                lowerThirdTitle = lowerThirdTitle,
-                lowerThirdSubtitle = lowerThirdSubtitle,
-                lowerThirdAccent = lowerThirdAccent,
-                tickerVisible = tickerVisible,
-                tickerText = tickerText,
-                gridGuidesVisible = gridGuidesVisible,
-                colorLook = colorLook,
-                onSelectScene = onSelectScene,
-                onSetCountdownMinutes = onSetCountdownMinutes,
-                onToggleLowerThird = onToggleLowerThird,
-                onUpdateLowerThirdTitle = onUpdateLowerThirdTitle,
-                onUpdateLowerThirdSubtitle = onUpdateLowerThirdSubtitle,
-                onSelectLowerThirdAccent = onSelectLowerThirdAccent,
-                onToggleTicker = onToggleTicker,
-                onUpdateTickerText = onUpdateTickerText,
-                onToggleGridGuides = onToggleGridGuides,
-                onSelectColorLook = onSelectColorLook,
-                onDismiss = {
-                    showBroadcastSheet = false
-                    userTouchTimestamp = System.currentTimeMillis()
-                }
-            )
-        }
-
-        // YouTube Live & Popular Streaming Sites RTMP/RTMPS Sheet
-        if (showStreamSheet) {
-            StreamDestinationSheet(
-                liveStreamStatus = liveStreamStatus,
-                selectedPlatform = streamingPlatform,
-                serverUrl = streamServerUrl,
-                streamKey = streamKey,
-                streamPreset = streamPreset,
-                bitrateKbps = streamBitrateKbps,
-                elapsedSec = streamElapsedSec,
-                streamError = streamError,
-                onSelectPlatform = onSelectStreamingPlatform,
-                onServerUrlChange = onUpdateStreamServerUrl,
-                onStreamKeyChange = onUpdateStreamKey,
-                onSelectPreset = onSelectStreamPreset,
-                onClearError = onClearStreamError,
-                onToggleBroadcast = onToggleLiveStream,
-                onDismiss = {
-                    showStreamSheet = false
                     userTouchTimestamp = System.currentTimeMillis()
                 }
             )

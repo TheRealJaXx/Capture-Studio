@@ -22,13 +22,6 @@ object ShortcutConfig {
     const val ACTION_PIP_SIZE = "PIP_SIZE"
     const val ACTION_ASPECT_RATIO = "ASPECT_RATIO"
 
-    const val ACTION_LOWER_THIRD = "LOWER_THIRD"
-    const val ACTION_TICKER = "TICKER"
-    const val ACTION_SCENE_SLATE = "SCENE_SLATE"
-    const val ACTION_SNAPSHOT = "SNAPSHOT"
-    const val ACTION_GRID_GUIDES = "GRID_GUIDES"
-    const val ACTION_COLOR_LOOK = "COLOR_LOOK"
-
     data class ShortcutButtonDef(
         val id: String,
         val label: String,
@@ -60,29 +53,29 @@ object ShortcutConfig {
                     id = ACTION_START_STREAM,
                     label = "START STREAM",
                     glowColorArgb = 0xFFEF4444, // Red
-                    isSoon = false,
-                    isClickable = true
+                    isSoon = true,
+                    isClickable = false
                 ),
                 ShortcutButtonDef(
                     id = ACTION_END_STREAM,
                     label = "END STREAM",
                     glowColorArgb = 0xFFEF4444, // Red
-                    isSoon = false,
-                    isClickable = true
+                    isSoon = true,
+                    isClickable = false
                 ),
                 ShortcutButtonDef(
                     id = ACTION_START_REC,
                     label = "START REC",
                     glowColorArgb = 0xFF00E5FF, // Cyan
-                    isSoon = false,
-                    isClickable = true
+                    isSoon = true,
+                    isClickable = false
                 ),
                 ShortcutButtonDef(
                     id = ACTION_STOP_REC,
                     label = "STOP REC",
                     glowColorArgb = 0xFF00E5FF, // Cyan
-                    isSoon = false,
-                    isClickable = true
+                    isSoon = true,
+                    isClickable = false
                 ),
                 ShortcutButtonDef(
                     id = ACTION_MUTE_MIC,
@@ -95,57 +88,6 @@ object ShortcutConfig {
                     id = ACTION_LISTEN_MONITOR,
                     label = "LISTEN MONITOR",
                     glowColorArgb = 0xFF00E5FF, // Cyan
-                    isSoon = false,
-                    isClickable = true
-                )
-            )
-        ),
-
-        // Page B: "BROADCAST GFX"
-        ShortcutPageDef(
-            id = "BROADCAST_GFX",
-            title = "BROADCAST GFX",
-            enabled = true,
-            buttons = listOf(
-                ShortcutButtonDef(
-                    id = ACTION_LOWER_THIRD,
-                    label = "LOWER THIRD",
-                    glowColorArgb = 0xFF3B82F6, // Studio Blue
-                    isSoon = false,
-                    isClickable = true
-                ),
-                ShortcutButtonDef(
-                    id = ACTION_TICKER,
-                    label = "LIVE TICKER",
-                    glowColorArgb = 0xFFF59E0B, // Amber
-                    isSoon = false,
-                    isClickable = true
-                ),
-                ShortcutButtonDef(
-                    id = ACTION_SCENE_SLATE,
-                    label = "SCENE SLATE",
-                    glowColorArgb = 0xFFA855F7, // Purple
-                    isSoon = false,
-                    isClickable = true
-                ),
-                ShortcutButtonDef(
-                    id = ACTION_SNAPSHOT,
-                    label = "SNAPSHOT",
-                    glowColorArgb = 0xFF10B981, // Emerald
-                    isSoon = false,
-                    isClickable = true
-                ),
-                ShortcutButtonDef(
-                    id = ACTION_GRID_GUIDES,
-                    label = "SAFE GUIDES",
-                    glowColorArgb = 0xFF00E5FF, // Cyan
-                    isSoon = false,
-                    isClickable = true
-                ),
-                ShortcutButtonDef(
-                    id = ACTION_COLOR_LOOK,
-                    label = "COLOR LOOK",
-                    glowColorArgb = 0xFFEC4899, // Pink/Cinema
                     isSoon = false,
                     isClickable = true
                 )

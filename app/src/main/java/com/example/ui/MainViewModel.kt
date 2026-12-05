@@ -2,7 +2,6 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
-import android.graphics.Bitmap
 import android.hardware.usb.UsbDevice
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -10,7 +9,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioCaptureEngine
 import com.example.audio.AudioInputDevice
 import com.example.capture.QualityMode
-import com.example.capture.ScreenRecordingService
 import com.example.capture.UsbMonitorManager
 import com.example.capture.UvcCaptureEngine
 import com.example.net.AudioStreamer
@@ -21,21 +19,15 @@ import com.example.net.ControlClientListener
 import com.example.net.ControlServer
 import com.example.net.ControlServerListener
 import com.example.net.DiscoveredFeed
-import com.example.net.LiveStreamStatus
 import com.example.net.Protocol
 import com.example.net.RemoteAudioPlayer
 import com.example.net.RemoteAudioService
 import com.example.net.RemoteAudioStats
-import com.example.net.RtmpLiveStreamer
 import com.example.net.ShortcutConfig
-import com.example.net.StreamPreset
-import com.example.net.StreamingPlatform
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
 import com.serenegiant.usb.USBMonitor
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,30 +76,6 @@ data class UiState(
     val cameraBorder: Boolean = true,
     val isCameraOnly: Boolean = false,
 
-    // Pro Broadcast, RTMP/RTMPS Live Stream & Recording State
-    val liveStreamStatus: LiveStreamStatus = LiveStreamStatus.IDLE,
-    val isLiveStreaming: Boolean = false,
-    val streamPlatform: StreamingPlatform = StreamingPlatform.YOUTUBE,
-    val streamServerUrl: String = StreamingPlatform.YOUTUBE.defaultServerUrl,
-    val streamKey: String = "",
-    val streamPreset: StreamPreset = StreamPreset.P720_4500,
-    val streamBitrateKbps: Int = 0,
-    val streamElapsedSec: Int = 0,
-    val streamError: String? = null,
-    val isRecording: Boolean = false,
-    val recordingDurationSec: Int = 0,
-    val sceneMode: SceneSlateMode = SceneSlateMode.LIVE,
-    val countdownSec: Int = 300,
-    val streamTitle: String = "Capture Studio Live",
-    val lowerThirdVisible: Boolean = false,
-    val lowerThirdTitle: String = "Capture Studio Host",
-    val lowerThirdSubtitle: String = "@CaptureStudio • Live",
-    val lowerThirdAccent: LowerThirdAccent = LowerThirdAccent.ELECTRIC_BLUE,
-    val tickerVisible: Boolean = false,
-    val tickerText: String = "Welcome to Capture Studio! Follow along live for updates & Q&A.",
-    val gridGuidesVisible: Boolean = false,
-    val colorLook: CameraColorLook = CameraColorLook.NATURAL,
-
     // Wireless Feed Server State
     val feedServerIp: String = "127.0.0.1",
     val feedPin: String = "1234",
@@ -146,15 +114,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_CAMERA_PIP_SIZE = "pref_camera_pip_size"
         private const val KEY_CAMERA_ASPECT_RATIO = "pref_camera_aspect_ratio"
         private const val KEY_CAMERA_BORDER = "pref_camera_border"
-        private const val KEY_LOWER_THIRD_TITLE = "pref_lower_third_title"
-        private const val KEY_LOWER_THIRD_SUBTITLE = "pref_lower_third_subtitle"
-        private const val KEY_LOWER_THIRD_ACCENT = "pref_lower_third_accent"
-        private const val KEY_TICKER_TEXT = "pref_ticker_text"
-        private const val KEY_GRID_GUIDES = "pref_grid_guides"
-        private const val KEY_COLOR_LOOK = "pref_color_look"
-        private const val KEY_STREAM_TITLE = "pref_stream_title"
-        private const val KEY_STREAM_PLATFORM = "pref_stream_platform"
-        private const val KEY_STREAM_PRESET = "pref_stream_preset"
     }
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -166,16 +125,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
+    private val _toastMessageEvent = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val toastMessageEvent: SharedFlow<String> = _toastMessageEvent.asSharedFlow()
+
     // Low-level engines for Feed
     val mjpegPlayer = MjpegPlayer { stats ->
         _uiState.update { it.copy(playerStats = stats.copy(audioStatus = it.playerStats.audioStatus)) }
     }
 
     private var activeCtrlBlock: USBMonitor.UsbControlBlock? = null
+    private var feedSubsystemsStarted = false
+    private var autoRequestedPermissionDeviceId: Int? = null
 
     val uvcCaptureEngine = UvcCaptureEngine(
         mjpegPlayer = mjpegPlayer,
-        onStreamConfigured = { reqFps, negFps, width, height ->
+        onStreamConfigured = { reqFps, negFps, _, _ ->
             _uiState.update { current ->
                 current.copy(
                     playerStats = current.playerStats.copy(
@@ -190,6 +154,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     )
 
+    // Wireless Feed Control Server & UDP Audio Streamer
+    private val audioStreamer = AudioStreamer(application)
+    private var controlServer: ControlServer? = null
+
     val audioCaptureEngine = AudioCaptureEngine(
         context = application,
         onDevicesUpdated = { devices, selected ->
@@ -199,9 +167,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     selectedAudioDevice = selected
                 )
             }
+            syncFeedStateToRemote()
         },
         onHowlRoundWarning = {
             _uiState.update { it.copy(isAudioMuted = true) }
+            syncFeedStateToRemote()
         },
         onFeedbackDetected = {
             _uiState.update {
@@ -210,6 +180,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     feedbackWarningVisible = true
                 )
             }
+            syncFeedStateToRemote()
         },
         onError = { msg ->
             Log.e(TAG, "Audio error: $msg")
@@ -228,18 +199,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Extensible Button Action Registry on Feed mapped to ShortcutConfig
     val buttonActionRegistry = ButtonActionRegistry().apply {
-        registerAction(ShortcutConfig.ACTION_START_STREAM) {
-            startLiveStream()
-        }
-        registerAction(ShortcutConfig.ACTION_END_STREAM) {
-            stopLiveStream()
-        }
-        registerAction(ShortcutConfig.ACTION_START_REC) {
-            requestStartRecording()
-        }
-        registerAction(ShortcutConfig.ACTION_STOP_REC) {
-            stopRecording()
-        }
         registerAction(ShortcutConfig.ACTION_MUTE_MIC) {
             feedSetMicMute(!audioCaptureEngine.isMicMuted())
         }
@@ -264,46 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         registerAction(ShortcutConfig.ACTION_ASPECT_RATIO) {
             cycleCameraAspectRatio()
         }
-        registerAction(ShortcutConfig.ACTION_LOWER_THIRD) {
-            toggleLowerThird()
-        }
-        registerAction(ShortcutConfig.ACTION_TICKER) {
-            toggleTicker()
-        }
-        registerAction(ShortcutConfig.ACTION_SCENE_SLATE) {
-            cycleSceneMode()
-        }
-        registerAction(ShortcutConfig.ACTION_SNAPSHOT) {
-            triggerSnapshot()
-        }
-        registerAction(ShortcutConfig.ACTION_GRID_GUIDES) {
-            toggleGridGuides()
-        }
-        registerAction(ShortcutConfig.ACTION_COLOR_LOOK) {
-            cycleColorLook()
-        }
     }
-
-    // One-shot UI events (Activity/Screen hooks)
-    private val _requestMediaProjectionEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val requestMediaProjectionEvent: SharedFlow<Unit> = _requestMediaProjectionEvent.asSharedFlow()
-
-    private val _captureSnapshotEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val captureSnapshotEvent: SharedFlow<Unit> = _captureSnapshotEvent.asSharedFlow()
-
-    private val _toastMessageEvent = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val toastMessageEvent: SharedFlow<String> = _toastMessageEvent.asSharedFlow()
-
-    private val _openStreamSetupEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val openStreamSetupEvent: SharedFlow<Unit> = _openStreamSetupEvent.asSharedFlow()
-
-    // Hardware-accelerated RTMP/RTMPS Live Publisher (YouTube Live, Twitch, Kick, Facebook, etc.)
-    val rtmpLiveStreamer = RtmpLiveStreamer()
-    private var countdownJob: Job? = null
-
-    // Wireless Feed Control Server & UDP Audio Streamer
-    private val audioStreamer = AudioStreamer(application)
-    private var controlServer: ControlServer? = null
 
     // Wireless Remote Client & Player
     private var controlClient: ControlClient? = null
@@ -311,77 +231,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         restoreSettings()
-        wireProStudioStreams()
-    }
-
-    private fun wireProStudioStreams() {
-        mjpegPlayer.onFrameBitmapReady = { bmp ->
-            rtmpLiveStreamer.pushBitmap(bmp)
-        }
-
-        viewModelScope.launch {
-            var previousStatus = LiveStreamStatus.IDLE
-            rtmpLiveStreamer.status.collect { status ->
-                val isLive = status == LiveStreamStatus.LIVE
-                _uiState.update {
-                    it.copy(
-                        liveStreamStatus = status,
-                        isLiveStreaming = isLive
-                    )
-                }
-                if (isLive && previousStatus != LiveStreamStatus.LIVE) {
-                    _toastMessageEvent.tryEmit("ON AIR on ${_uiState.value.streamPlatform.displayName}")
-                }
-                previousStatus = status
-                syncFeedStateToRemote()
-            }
-        }
-        viewModelScope.launch {
-            rtmpLiveStreamer.bitrateKbps.collect { kbps ->
-                _uiState.update { it.copy(streamBitrateKbps = kbps) }
-            }
-        }
-        viewModelScope.launch {
-            rtmpLiveStreamer.elapsedSec.collect { secs ->
-                _uiState.update { it.copy(streamElapsedSec = secs) }
-            }
-        }
-        viewModelScope.launch {
-            rtmpLiveStreamer.errorMessage.collect { err ->
-                _uiState.update { it.copy(streamError = err) }
-            }
-        }
-
-        viewModelScope.launch {
-            ScreenRecordingService.isRecording.collect { rec ->
-                _uiState.update { it.copy(isRecording = rec) }
-                syncFeedStateToRemote()
-            }
-        }
-        viewModelScope.launch {
-            ScreenRecordingService.durationSec.collect { sec ->
-                _uiState.update { it.copy(recordingDurationSec = sec) }
-                if (_uiState.value.isRecording && sec % 2 == 0) {
-                    syncFeedStateToRemote()
-                }
-            }
-        }
-        viewModelScope.launch {
-            ScreenRecordingService.lastSavedMessage.collect { msg ->
-                if (msg != null) {
-                    _toastMessageEvent.tryEmit(msg)
-                    ScreenRecordingService.clearTransientMessages()
-                }
-            }
-        }
-        viewModelScope.launch {
-            ScreenRecordingService.errorMessage.collect { err ->
-                if (err != null) {
-                    _uiState.update { it.copy(errorMessage = err) }
-                    ScreenRecordingService.clearTransientMessages()
-                }
-            }
-        }
     }
 
     private fun restoreSettings() {
@@ -408,26 +257,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedCameraAspectRatio = CameraAspectRatio.values().getOrElse(savedAspectRatioOrdinal) { CameraAspectRatio.RATIO_4_3 }
         val savedCameraBorder = prefs.getBoolean(KEY_CAMERA_BORDER, true)
 
-        val savedLowerThirdTitle = prefs.getString(KEY_LOWER_THIRD_TITLE, "Capture Studio Host") ?: "Capture Studio Host"
-        val savedLowerThirdSubtitle = prefs.getString(KEY_LOWER_THIRD_SUBTITLE, "@CaptureStudio • Live") ?: "@CaptureStudio • Live"
-        val savedAccentOrdinal = prefs.getInt(KEY_LOWER_THIRD_ACCENT, LowerThirdAccent.ELECTRIC_BLUE.ordinal)
-        val savedLowerThirdAccent = LowerThirdAccent.values().getOrElse(savedAccentOrdinal) { LowerThirdAccent.ELECTRIC_BLUE }
-        val savedTickerText = prefs.getString(
-            KEY_TICKER_TEXT,
-            "Welcome to Capture Studio! Follow along live for updates & Q&A."
-        ) ?: "Welcome to Capture Studio! Follow along live for updates & Q&A."
-        val savedGridGuides = prefs.getBoolean(KEY_GRID_GUIDES, false)
-        val savedColorLookOrdinal = prefs.getInt(KEY_COLOR_LOOK, CameraColorLook.NATURAL.ordinal)
-        val savedColorLook = CameraColorLook.values().getOrElse(savedColorLookOrdinal) { CameraColorLook.NATURAL }
-        val savedStreamTitle = prefs.getString(KEY_STREAM_TITLE, "Capture Studio Live") ?: "Capture Studio Live"
-        val savedPlatform = StreamingPlatform.fromId(prefs.getString(KEY_STREAM_PLATFORM, StreamingPlatform.YOUTUBE.id))
-        val savedPreset = StreamPreset.fromId(prefs.getString(KEY_STREAM_PRESET, StreamPreset.P720_4500.id))
-        val savedServerUrl = prefs.getString("pref_rtmp_url_${savedPlatform.id}", savedPlatform.defaultServerUrl)
-            ?: savedPlatform.defaultServerUrl
-        val savedStreamKey = prefs.getString("pref_rtmp_key_${savedPlatform.id}", "") ?: ""
-
         mjpegPlayer.setScaleMode(scale)
-        mjpegPlayer.setColorMatrix(savedColorLook.toComposeColorMatrix()?.values)
         audioCaptureEngine.setVolume(savedVolume)
         audioCaptureEngine.setMute(savedMuted)
 
@@ -439,9 +269,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> QualityMode.DEFAULT_720P_60
         }
 
-        val initialScreen = when (lastMode) {
-            "FEED", "CAMERA_ONLY" -> CurrentScreen.PLAYER
-            "REMOTE" -> CurrentScreen.REMOTE
+        val initialScreen = when {
+            !isEulaAccepted(getApplication()) -> CurrentScreen.EULA
+            lastMode == "FEED" || lastMode == "CAMERA_ONLY" -> CurrentScreen.PLAYER
+            lastMode == "REMOTE" -> CurrentScreen.REMOTE
             else -> CurrentScreen.START
         }
 
@@ -467,23 +298,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cameraPipSize = savedCameraPipSize,
                 cameraAspectRatio = savedCameraAspectRatio,
                 cameraBorder = savedCameraBorder,
-                isCameraOnly = false,
-                lowerThirdTitle = savedLowerThirdTitle,
-                lowerThirdSubtitle = savedLowerThirdSubtitle,
-                lowerThirdAccent = savedLowerThirdAccent,
-                tickerText = savedTickerText,
-                gridGuidesVisible = savedGridGuides,
-                colorLook = savedColorLook,
-                streamTitle = savedStreamTitle,
-                streamPlatform = savedPlatform,
-                streamPreset = savedPreset,
-                streamServerUrl = savedServerUrl,
-                streamKey = savedStreamKey
+                isCameraOnly = false
             )
         }
 
         if (initialScreen == CurrentScreen.CONNECT || initialScreen == CurrentScreen.PLAYER) {
-            startFeedSubsystems()
+            startFeedSubsystems(scanUsb = true)
         } else if (initialScreen == CurrentScreen.REMOTE) {
             startRemoteSubsystems()
         } else {
@@ -496,13 +316,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectFeedMode() {
         stopRemoteSubsystems()
         prefs.edit().putString(KEY_LAST_MODE, "FEED").apply()
+        if (_uiState.value.attachedDevice != null) {
+            coerceCameraLayoutForCaptureCard()
+        }
         _uiState.update {
             it.copy(
                 currentScreen = CurrentScreen.PLAYER,
                 isCameraOnly = false
             )
         }
-        startFeedSubsystems()
+        startFeedSubsystems(scanUsb = true)
     }
 
     fun selectCameraOnlyMode() {
@@ -553,44 +376,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         checkInitialUsbDevices()
     }
 
-    // --- Feed Subsystems ---
-    private fun startFeedSubsystems() {
+    fun navigateToConnect() {
         usbMonitorManager.start()
-        audioCaptureEngine.start()
-        mjpegPlayer.start()
         checkInitialUsbDevices()
+        _uiState.update { it.copy(currentScreen = CurrentScreen.CONNECT) }
+    }
 
-        // Tap AudioStreamer & RTMP live AAC encoder into AudioCaptureEngine
-        audioCaptureEngine.audioStreamer = audioStreamer
-        audioCaptureEngine.onPcmAudioChunk = { pcm, count ->
-            rtmpLiveStreamer.pushPcm48kStereo(pcm, count)
+    // --- Feed Subsystems ---
+    private fun startFeedSubsystems(scanUsb: Boolean = true) {
+        usbMonitorManager.start()
+        if (!feedSubsystemsStarted) {
+            feedSubsystemsStarted = true
+            audioCaptureEngine.start()
+            mjpegPlayer.start()
+            audioCaptureEngine.audioStreamer = audioStreamer
+            audioCaptureEngine.onMetersCalculated = { mic, cap ->
+                controlServer?.updateMeters(mic, cap)
+            }
+            audioCaptureEngine.onStatus = { status ->
+                _uiState.update { it.copy(playerStats = it.playerStats.copy(audioStatus = status)) }
+            }
+            startControlServer()
         }
-
-        // Connect 20 Hz meters from AudioCaptureEngine to ControlServer
-        audioCaptureEngine.onMetersCalculated = { mic, cap ->
-            controlServer?.updateMeters(mic, cap)
+        if (scanUsb) {
+            checkInitialUsbDevices()
         }
-
-        // Live audio status line for the Feed HUD
-        audioCaptureEngine.onStatus = { status ->
-            _uiState.update { it.copy(playerStats = it.playerStats.copy(audioStatus = status)) }
-        }
-
-        // Start Control Server
-        startControlServer()
     }
 
     private fun stopFeedSubsystems() {
-        stopLiveStream()
-        if (_uiState.value.isRecording) {
-            ScreenRecordingService.stopRecording(getApplication())
-        }
-        countdownJob?.cancel()
-        countdownJob = null
+        feedSubsystemsStarted = false
+        autoRequestedPermissionDeviceId = null
         stopControlServer()
         audioStreamer.stop()
         audioCaptureEngine.audioStreamer = null
-        audioCaptureEngine.onPcmAudioChunk = null
         audioCaptureEngine.onMetersCalculated = null
         audioCaptureEngine.onStatus = null
         uvcCaptureEngine.close()
@@ -608,9 +426,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isCameraOnly = false,
                 overlayVisible = false,
                 cameraLayout = CameraLayout.OFF,
-                sceneMode = SceneSlateMode.LIVE,
-                lowerThirdVisible = false,
-                tickerVisible = false,
                 playerStats = PlayerStats()
             )
         }
@@ -696,7 +511,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildCurrentFeedState(): Protocol.FeedState {
-        val current = _uiState.value
         return Protocol.FeedState(
             captureGain = audioCaptureEngine.getCaptureGain(),
             captureMuted = audioCaptureEngine.isCaptureMuted(),
@@ -705,17 +519,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             micAvailable = audioCaptureEngine.isMicAvailable(),
             localMonitor = audioCaptureEngine.isLocalMonitorEnabled(),
             audioStreaming = audioStreamer.isStreaming(),
-            buttonLabels = buttonActionRegistry.getLabels(),
-            isLiveStreaming = current.isLiveStreaming,
-            streamPlatform = current.streamPlatform.displayName,
-            streamBitrateKbps = current.streamBitrateKbps,
-            isRecording = current.isRecording,
-            recordingDurationSec = current.recordingDurationSec,
-            lowerThirdVisible = current.lowerThirdVisible,
-            tickerVisible = current.tickerVisible,
-            activeScene = current.sceneMode.id,
-            overlayVisible = current.overlayVisible,
-            gridGuidesVisible = current.gridGuidesVisible
+            buttonLabels = buttonActionRegistry.getLabels()
         )
     }
 
@@ -793,7 +597,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             client.connectionStatus.collect { status ->
                 _uiState.update { it.copy(remoteConnectionStatus = status) }
                 if (status == ConnectionStatus.LOST) {
-                    // Zero meters when connection drops
                     _uiState.update {
                         it.copy(
                             remoteMicMeter = Protocol.SourceMeter.SILENCE,
@@ -816,7 +619,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Auto-connect to last feed if saved
         val lastIp = prefs.getString(KEY_LAST_FEED_IP, null)
         val savedToken = prefs.getString(KEY_SAVED_TOKEN, null)
         if (!lastIp.isNullOrEmpty()) {
@@ -908,7 +710,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         player.setMonitorVolume(_uiState.value.remoteMonitorVolume)
         player.start(host, token)
 
-        // Also start foreground service to keep playing when app is backgrounded
         RemoteAudioService.startStreaming(getApplication(), host, token)
     }
 
@@ -927,7 +728,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (hasAudio && _uiState.value.currentScreen != CurrentScreen.REMOTE) {
-            // Permission may have arrived after the audio pipeline already tried (and failed) to start
             audioCaptureEngine.ensureRunning()
         }
         if (hasCamera && _uiState.value.currentScreen != CurrentScreen.REMOTE) {
@@ -935,20 +735,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshUsbOnResume() {
+        val screen = _uiState.value.currentScreen
+        if (screen == CurrentScreen.EULA || screen == CurrentScreen.REMOTE) return
+        usbMonitorManager.start()
+        checkInitialUsbDevices()
+    }
+
+    private fun coerceCameraLayoutForCaptureCard() {
+        if (_uiState.value.cameraLayout == CameraLayout.FULL_SCREEN) {
+            _uiState.update { it.copy(cameraLayout = CameraLayout.OFF) }
+            prefs.edit().putInt(KEY_CAMERA_LAYOUT, CameraLayout.OFF.ordinal).apply()
+        }
+    }
+
     private fun checkInitialUsbDevices() {
-        if (_uiState.value.currentScreen == CurrentScreen.REMOTE) return
+        val screen = _uiState.value.currentScreen
+        if (screen == CurrentScreen.REMOTE || screen == CurrentScreen.EULA) return
         val devices = usbMonitorManager.getConnectedUvcDevices()
         if (devices.isNotEmpty()) {
             val device = devices.first()
             val hasPerm = usbMonitorManager.hasPermission(device)
+            val previousAttachedId = _uiState.value.attachedDevice?.deviceId
+            coerceCameraLayoutForCaptureCard()
             _uiState.update {
                 it.copy(
                     attachedDevice = device,
                     hasUsbPermission = hasPerm
                 )
             }
-            if (hasPerm && _uiState.value.currentScreen != CurrentScreen.START) {
-                usbMonitorManager.requestPermission(device)
+            val alreadyOpened = activeCtrlBlock != null && previousAttachedId == device.deviceId
+            if (!alreadyOpened) {
+                if (screen == CurrentScreen.PLAYER && (hasPerm || autoRequestedPermissionDeviceId != device.deviceId)) {
+                    autoRequestedPermissionDeviceId = device.deviceId
+                    usbMonitorManager.requestPermission(device)
+                } else if (screen == CurrentScreen.CONNECT && hasPerm) {
+                    usbMonitorManager.requestPermission(device)
+                }
             }
         } else {
             _uiState.update {
@@ -963,7 +786,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onUsbDeviceAttached(device: UsbDevice) {
         if (_uiState.value.currentScreen == CurrentScreen.REMOTE) return
+        if (!usbMonitorManager.isLikelyCaptureDevice(device)) return
+        val existing = _uiState.value.attachedDevice
+        if (existing != null && existing.deviceId != device.deviceId &&
+            usbMonitorManager.isUvcDevice(existing) && !usbMonitorManager.isUvcDevice(device)
+        ) {
+            return
+        }
         val hasPerm = usbMonitorManager.hasPermission(device)
+        coerceCameraLayoutForCaptureCard()
         _uiState.update {
             it.copy(
                 attachedDevice = device,
@@ -971,12 +802,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (_uiState.value.currentScreen == CurrentScreen.PLAYER || hasPerm) {
+            autoRequestedPermissionDeviceId = device.deviceId
             usbMonitorManager.requestPermission(device)
         }
         audioCaptureEngine.refreshDevices()
     }
 
     private fun onUsbDeviceDetached(device: UsbDevice) {
+        if (autoRequestedPermissionDeviceId == device.deviceId) {
+            autoRequestedPermissionDeviceId = null
+        }
         if (_uiState.value.attachedDevice?.deviceId == device.deviceId) {
             uvcCaptureEngine.close()
             activeCtrlBlock = null
@@ -993,11 +828,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onUsbDeviceOpened(device: UsbDevice, ctrlBlock: USBMonitor.UsbControlBlock) {
         activeCtrlBlock = ctrlBlock
+        val wasRemote = _uiState.value.currentScreen == CurrentScreen.REMOTE
+        if (!wasRemote) {
+            stopRemoteSubsystems()
+            prefs.edit().putString(KEY_LAST_MODE, "FEED").apply()
+            startFeedSubsystems(scanUsb = false)
+            coerceCameraLayoutForCaptureCard()
+        }
+
         _uiState.update {
             it.copy(
                 attachedDevice = device,
                 hasUsbPermission = true,
-                currentScreen = if (it.currentScreen == CurrentScreen.REMOTE) it.currentScreen else CurrentScreen.PLAYER
+                currentScreen = if (wasRemote) it.currentScreen else CurrentScreen.PLAYER
             )
         }
 
@@ -1031,6 +874,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (detected.isNotEmpty()) {
             val dev = detected.first()
             val hasPerm = usbMonitorManager.hasPermission(dev)
+            coerceCameraLayoutForCaptureCard()
             _uiState.update {
                 it.copy(
                     attachedDevice = dev,
@@ -1059,6 +903,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val device = detected.firstOrNull() ?: _uiState.value.attachedDevice
         if (device != null) {
             val hasPerm = usbMonitorManager.hasPermission(device)
+            coerceCameraLayoutForCaptureCard()
+            autoRequestedPermissionDeviceId = device.deviceId
             _uiState.update {
                 it.copy(
                     attachedDevice = device,
@@ -1081,6 +927,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startPlayerManually() {
         val block = activeCtrlBlock
         if (block != null) {
+            stopRemoteSubsystems()
+            prefs.edit().putString(KEY_LAST_MODE, "FEED").apply()
+            startFeedSubsystems(scanUsb = false)
+            coerceCameraLayoutForCaptureCard()
             val mode = _uiState.value.currentQualityMode
             uvcCaptureEngine.startStream(mode)
             _uiState.update { it.copy(currentScreen = CurrentScreen.PLAYER) }
@@ -1119,6 +969,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isAudioMuted = audioCaptureEngine.isMuted()
             )
         }
+        syncFeedStateToRemote()
     }
 
     fun setAudioVolume(volume: Float) {
@@ -1138,14 +989,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setOverlayImage(uri: String) {
         prefs.edit().putString("pref_overlay_uri", uri).putBoolean("pref_overlay_visible", true).apply()
         _uiState.update { it.copy(overlayUri = uri, overlayVisible = true) }
-        syncFeedStateToRemote()
     }
 
     fun toggleOverlay() {
         val visible = !_uiState.value.overlayVisible
         prefs.edit().putBoolean("pref_overlay_visible", visible).apply()
         _uiState.update { it.copy(overlayVisible = visible) }
-        syncFeedStateToRemote()
     }
 
     fun saveOverlayTransform(cx: Float, cy: Float, width: Float) {
@@ -1160,7 +1009,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearOverlay() {
         prefs.edit().remove("pref_overlay_uri").putBoolean("pref_overlay_visible", false).apply()
         _uiState.update { it.copy(overlayUri = null, overlayVisible = false) }
-        syncFeedStateToRemote()
     }
 
     fun resetOverlayPosition() {
@@ -1171,19 +1019,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(feedbackWarningVisible = false) }
     }
 
-    fun navigateToConnect() {
-        usbMonitorManager.start()
-        checkInitialUsbDevices()
-        _uiState.update { it.copy(currentScreen = CurrentScreen.CONNECT) }
-    }
-
     fun setCameraLayout(layout: CameraLayout) {
-        _uiState.update { it.copy(cameraLayout = layout) }
-        prefs.edit().putInt(KEY_CAMERA_LAYOUT, layout.ordinal).apply()
+        val coerced = if (_uiState.value.attachedDevice != null && layout == CameraLayout.FULL_SCREEN) {
+            CameraLayout.OFF
+        } else {
+            layout
+        }
+        _uiState.update { it.copy(cameraLayout = coerced) }
+        prefs.edit().putInt(KEY_CAMERA_LAYOUT, coerced.ordinal).apply()
     }
 
     fun cycleCameraLayout() {
-        val next = _uiState.value.cameraLayout.next()
+        var next = _uiState.value.cameraLayout.next()
+        if (_uiState.value.attachedDevice != null && next == CameraLayout.FULL_SCREEN) {
+            next = next.next()
+        }
         setCameraLayout(next)
     }
 
@@ -1220,205 +1070,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setCameraBorder(enabled: Boolean) {
         _uiState.update { it.copy(cameraBorder = enabled) }
         prefs.edit().putBoolean(KEY_CAMERA_BORDER, enabled).apply()
-    }
-
-    // --- Pro Broadcast, RTMP/RTMPS Live Stream, Screen Recording & Graphics ---
-
-    fun selectStreamingPlatform(platform: StreamingPlatform) {
-        if (_uiState.value.liveStreamStatus == LiveStreamStatus.LIVE ||
-            _uiState.value.liveStreamStatus == LiveStreamStatus.CONNECTING
-        ) return
-        val savedUrl = prefs.getString("pref_rtmp_url_${platform.id}", platform.defaultServerUrl)
-            ?: platform.defaultServerUrl
-        val savedKey = prefs.getString("pref_rtmp_key_${platform.id}", "") ?: ""
-        prefs.edit().putString(KEY_STREAM_PLATFORM, platform.id).apply()
-        rtmpLiveStreamer.clearError()
-        _uiState.update {
-            it.copy(
-                streamPlatform = platform,
-                streamServerUrl = savedUrl,
-                streamKey = savedKey,
-                streamError = null
-            )
-        }
-        syncFeedStateToRemote()
-    }
-
-    fun updateStreamServerUrl(url: String) {
-        val platform = _uiState.value.streamPlatform
-        prefs.edit().putString("pref_rtmp_url_${platform.id}", url).apply()
-        _uiState.update { it.copy(streamServerUrl = url) }
-    }
-
-    fun updateStreamKey(key: String) {
-        val platform = _uiState.value.streamPlatform
-        prefs.edit().putString("pref_rtmp_key_${platform.id}", key).apply()
-        _uiState.update { it.copy(streamKey = key) }
-    }
-
-    fun selectStreamPreset(preset: StreamPreset) {
-        if (_uiState.value.liveStreamStatus == LiveStreamStatus.LIVE ||
-            _uiState.value.liveStreamStatus == LiveStreamStatus.CONNECTING
-        ) return
-        prefs.edit().putString(KEY_STREAM_PRESET, preset.id).apply()
-        _uiState.update { it.copy(streamPreset = preset) }
-    }
-
-    fun clearStreamError() {
-        rtmpLiveStreamer.clearError()
-        _uiState.update { it.copy(streamError = null) }
-    }
-
-    fun startLiveStream() {
-        val current = _uiState.value
-        if (current.liveStreamStatus == LiveStreamStatus.LIVE ||
-            current.liveStreamStatus == LiveStreamStatus.CONNECTING
-        ) return
-
-        if (current.streamKey.isBlank() || current.streamServerUrl.isBlank()) {
-            _openStreamSetupEvent.tryEmit(Unit)
-            _toastMessageEvent.tryEmit("Enter your ${current.streamPlatform.displayName} stream key to go live")
-            return
-        }
-
-        rtmpLiveStreamer.updateBroadcastMeta(current.sceneMode, current.countdownSec, current.streamTitle)
-        rtmpLiveStreamer.start(
-            platform = current.streamPlatform,
-            serverUrl = current.streamServerUrl,
-            streamKey = current.streamKey,
-            preset = current.streamPreset
-        )
-        syncFeedStateToRemote()
-    }
-
-    fun stopLiveStream() {
-        val wasActive = _uiState.value.liveStreamStatus == LiveStreamStatus.LIVE ||
-            _uiState.value.liveStreamStatus == LiveStreamStatus.CONNECTING
-        rtmpLiveStreamer.stop()
-        if (wasActive) {
-            _toastMessageEvent.tryEmit("Broadcast ended")
-        }
-        syncFeedStateToRemote()
-    }
-
-    fun toggleLiveStream() {
-        val status = _uiState.value.liveStreamStatus
-        if (status == LiveStreamStatus.LIVE || status == LiveStreamStatus.CONNECTING) {
-            stopLiveStream()
-        } else {
-            startLiveStream()
-        }
-    }
-
-    fun pushLiveStreamBitmap(bitmap: Bitmap) {
-        rtmpLiveStreamer.pushBitmap(bitmap)
-    }
-
-    fun requestStartRecording() {
-        if (_uiState.value.isRecording) return
-        _requestMediaProjectionEvent.tryEmit(Unit)
-    }
-
-    fun stopRecording() {
-        if (!_uiState.value.isRecording) return
-        ScreenRecordingService.stopRecording(getApplication())
-    }
-
-    fun toggleRecording() {
-        if (_uiState.value.isRecording) {
-            stopRecording()
-        } else {
-            requestStartRecording()
-        }
-    }
-
-    fun setSceneMode(mode: SceneSlateMode) {
-        _uiState.update { it.copy(sceneMode = mode) }
-        countdownJob?.cancel()
-        countdownJob = null
-        if (mode == SceneSlateMode.STARTING_SOON) {
-            countdownJob = viewModelScope.launch {
-                while (_uiState.value.sceneMode == SceneSlateMode.STARTING_SOON && _uiState.value.countdownSec > 0) {
-                    delay(1000L)
-                    _uiState.update { s ->
-                        val next = (s.countdownSec - 1).coerceAtLeast(0)
-                        rtmpLiveStreamer.updateBroadcastMeta(s.sceneMode, next, s.streamTitle)
-                        s.copy(countdownSec = next)
-                    }
-                }
-            }
-        }
-        val state = _uiState.value
-        rtmpLiveStreamer.updateBroadcastMeta(mode, state.countdownSec, state.streamTitle)
-        syncFeedStateToRemote()
-    }
-
-    fun cycleSceneMode() {
-        setSceneMode(_uiState.value.sceneMode.next())
-    }
-
-    fun setCountdownMinutes(minutes: Int) {
-        val secs = (minutes.coerceAtLeast(1) * 60)
-        _uiState.update { it.copy(countdownSec = secs) }
-        val state = _uiState.value
-        rtmpLiveStreamer.updateBroadcastMeta(state.sceneMode, secs, state.streamTitle)
-    }
-
-    fun toggleLowerThird() {
-        val next = !_uiState.value.lowerThirdVisible
-        _uiState.update { it.copy(lowerThirdVisible = next) }
-        syncFeedStateToRemote()
-    }
-
-    fun updateLowerThirdTitle(title: String) {
-        _uiState.update { it.copy(lowerThirdTitle = title) }
-        prefs.edit().putString(KEY_LOWER_THIRD_TITLE, title).apply()
-    }
-
-    fun updateLowerThirdSubtitle(subtitle: String) {
-        _uiState.update { it.copy(lowerThirdSubtitle = subtitle) }
-        prefs.edit().putString(KEY_LOWER_THIRD_SUBTITLE, subtitle).apply()
-    }
-
-    fun selectLowerThirdAccent(accent: LowerThirdAccent) {
-        _uiState.update { it.copy(lowerThirdAccent = accent) }
-        prefs.edit().putInt(KEY_LOWER_THIRD_ACCENT, accent.ordinal).apply()
-    }
-
-    fun toggleTicker() {
-        val next = !_uiState.value.tickerVisible
-        _uiState.update { it.copy(tickerVisible = next) }
-        syncFeedStateToRemote()
-    }
-
-    fun updateTickerText(text: String) {
-        _uiState.update { it.copy(tickerText = text) }
-        prefs.edit().putString(KEY_TICKER_TEXT, text).apply()
-    }
-
-    fun toggleGridGuides() {
-        val next = !_uiState.value.gridGuidesVisible
-        _uiState.update { it.copy(gridGuidesVisible = next) }
-        prefs.edit().putBoolean(KEY_GRID_GUIDES, next).apply()
-        syncFeedStateToRemote()
-    }
-
-    fun setColorLook(look: CameraColorLook) {
-        _uiState.update { it.copy(colorLook = look) }
-        prefs.edit().putInt(KEY_COLOR_LOOK, look.ordinal).apply()
-        mjpegPlayer.setColorMatrix(look.toComposeColorMatrix()?.values)
-    }
-
-    fun cycleColorLook() {
-        setColorLook(_uiState.value.colorLook.next())
-    }
-
-    fun triggerSnapshot() {
-        _captureSnapshotEvent.tryEmit(Unit)
-    }
-
-    fun notifySnapshotSaved(message: String) {
-        _toastMessageEvent.tryEmit(message)
     }
 
     override fun onCleared() {

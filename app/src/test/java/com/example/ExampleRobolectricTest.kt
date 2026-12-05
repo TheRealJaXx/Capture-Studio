@@ -104,359 +104,24 @@ class ExampleRobolectricTest {
             micAvailable = true,
             localMonitor = false,
             audioStreaming = true,
-            buttonLabels = listOf("START STREAM", "LOWER THIRD"),
-            isLiveStreaming = true,
-            streamPlatform = "YouTube Live",
-            streamBitrateKbps = 4500,
-            isRecording = true,
-            recordingDurationSec = 42,
-            lowerThirdVisible = true,
-            tickerVisible = true,
-            activeScene = "BRB",
-            overlayVisible = true,
-            gridGuidesVisible = true
+            buttonLabels = listOf("MUTE MIC", "PNG OVERLAY")
         )
 
         val jsonStr = com.example.net.Protocol.createStateMessage(original)
         val parsed = com.example.net.Protocol.parseStateMessage(org.json.JSONObject(jsonStr))
 
-        assertEquals(original.isLiveStreaming, parsed.isLiveStreaming)
-        assertEquals(original.streamPlatform, parsed.streamPlatform)
-        assertEquals(original.streamBitrateKbps, parsed.streamBitrateKbps)
-        assertEquals(original.isRecording, parsed.isRecording)
-        assertEquals(original.recordingDurationSec, parsed.recordingDurationSec)
-        assertEquals(original.lowerThirdVisible, parsed.lowerThirdVisible)
-        assertEquals(original.tickerVisible, parsed.tickerVisible)
-        assertEquals(original.activeScene, parsed.activeScene)
-        assertEquals(original.overlayVisible, parsed.overlayVisible)
-        assertEquals(original.gridGuidesVisible, parsed.gridGuidesVisible)
+        assertEquals(original.captureGain, parsed.captureGain, 0.001f)
+        assertEquals(original.captureMuted, parsed.captureMuted)
+        assertEquals(original.micGain, parsed.micGain, 0.001f)
         assertEquals(original.micMuted, parsed.micMuted)
+        assertEquals(original.micAvailable, parsed.micAvailable)
+        assertEquals(original.localMonitor, parsed.localMonitor)
+        assertEquals(original.audioStreaming, parsed.audioStreaming)
+        assertEquals(original.buttonLabels, parsed.buttonLabels)
     }
 
-    @Test
-    fun verifyProShortcutPagesUnlocked() {
-        val pages = com.example.net.ShortcutConfig.getEnabledPages()
-        val streamPage = pages.first { it.id == "STREAM_REC" }
-        assertTrue(streamPage.buttons.none { it.isSoon })
-        assertTrue(streamPage.buttons.all { it.isClickable })
-
-        val gfxPage = pages.first { it.id == "BROADCAST_GFX" }
-        assertEquals(6, gfxPage.buttons.size)
-        assertTrue(gfxPage.buttons.none { it.isSoon })
-        assertTrue(gfxPage.buttons.all { it.isClickable })
-    }
-
-    @Test
-    fun verifySceneSlateAndColorLookTransitions() {
-        var scene = com.example.ui.SceneSlateMode.LIVE
-        scene = scene.next()
-        assertEquals(com.example.ui.SceneSlateMode.STARTING_SOON, scene)
-        scene = scene.next()
-        assertEquals(com.example.ui.SceneSlateMode.BRB, scene)
-        scene = scene.next()
-        assertEquals(com.example.ui.SceneSlateMode.LIVE, scene)
-
-        var look = com.example.ui.CameraColorLook.NATURAL
-        assertEquals(null, look.toComposeColorMatrix())
-        look = look.next()
-        assertEquals(com.example.ui.CameraColorLook.CINEMA, look)
-        assertEquals(20, look.toComposeColorMatrix()!!.values.size)
-        look = look.next()
-        assertEquals(com.example.ui.CameraColorLook.VIVID, look)
-        look = look.next()
-        assertEquals(com.example.ui.CameraColorLook.MONO, look)
-        assertEquals(20, look.toComposeColorMatrix()!!.values.size)
-    }
-
-    @Test
-    fun verifyStreamingPlatformsAndPresets() {
-        val yt = com.example.net.StreamingPlatform.YOUTUBE
-        assertEquals("rtmp://a.rtmp.youtube.com/live2", yt.defaultServerUrl)
-        assertEquals("rtmps://a.rtmps.youtube.com/live2", yt.encryptedServerUrl)
-        assertEquals("rtmp://b.rtmp.youtube.com/live2?backup=1", yt.backupServerUrl)
-
-        assertEquals("rtmp://live.twitch.tv/app", com.example.net.StreamingPlatform.TWITCH.defaultServerUrl)
-        assertEquals(
-            "rtmps://fa723fc1b171.global-contribute.live-video.net/app",
-            com.example.net.StreamingPlatform.KICK.defaultServerUrl
-        )
-        assertEquals(
-            "rtmps://live-api-s.facebook.com:443/rtmp/",
-            com.example.net.StreamingPlatform.FACEBOOK.defaultServerUrl
-        )
-
-        assertEquals(com.example.net.StreamingPlatform.TWITCH, com.example.net.StreamingPlatform.fromId("twitch"))
-        assertEquals(com.example.net.StreamingPlatform.YOUTUBE, com.example.net.StreamingPlatform.fromId("unknown"))
-
-        val hd = com.example.net.StreamPreset.P720_4500
-        assertEquals(1280, hd.width)
-        assertEquals(720, hd.height)
-        assertEquals(4_500_000, hd.videoBitrateBps)
-    }
-
-    @Test
-    fun verifyRtmpUrlParser() {
-        val ytParsed = com.example.net.RtmpUrlParser.parse(
-            "  rtmp://a.rtmp.youtube.com/live2  ",
-            " abcd-1234-efgh-5678 "
-        ).getOrThrow()
-        assertFalse(ytParsed.isTls)
-        assertEquals("a.rtmp.youtube.com", ytParsed.host)
-        assertEquals(1935, ytParsed.port)
-        assertEquals("live2", ytParsed.app)
-        assertEquals("rtmp://a.rtmp.youtube.com/live2", ytParsed.tcUrl)
-        assertEquals("abcd-1234-efgh-5678", ytParsed.streamKey)
-        assertFalse(ytParsed.redactedFullUrl.contains("1234-efgh"))
-
-        val ytBackup = com.example.net.RtmpUrlParser.parse(
-            "rtmp://b.rtmp.youtube.com/live2?backup=1",
-            "key-987654321"
-        ).getOrThrow()
-        assertEquals("live2?backup=1", ytBackup.app)
-
-        val fbParsed = com.example.net.RtmpUrlParser.parse(
-            "rtmps://live-api-s.facebook.com:443/rtmp/",
-            "FB-secret-key"
-        ).getOrThrow()
-        assertTrue(fbParsed.isTls)
-        assertEquals("live-api-s.facebook.com", fbParsed.host)
-        assertEquals(443, fbParsed.port)
-        assertEquals("rtmp", fbParsed.app)
-
-        assertTrue(com.example.net.RtmpUrlParser.parse("rtmp://a.rtmp.youtube.com/live2", "  ").isFailure)
-        assertTrue(com.example.net.RtmpUrlParser.parse("http://not-rtmp.example.com/live", "key123").isFailure)
-        assertEquals("••••••", com.example.net.RtmpUrlParser.maskStreamKey("12345"))
-        assertEquals("abc••••xyz", com.example.net.RtmpUrlParser.maskStreamKey("abcdefuvwxyz"))
-    }
-
-    @Test
-    fun verifyAmf0AndFlvMuxer() {
-        val metaBytes = com.example.net.FlvMuxer.buildMetaDataPayload(
-            width = 1280,
-            height = 720,
-            fps = 30,
-            videoBitrateKbps = 4500,
-            audioBitrateKbps = 128,
-            audioSampleRateHz = 44100
-        )
-        val decoded = com.example.net.Amf0Codec.readAllValues(metaBytes)
-        assertEquals("@setDataFrame", decoded[0])
-        assertEquals("onMetaData", decoded[1])
-        @Suppress("UNCHECKED_CAST")
-        val props = decoded[2] as Map<String, Any?>
-        assertEquals(1280.0, props["width"])
-        assertEquals(720.0, props["height"])
-        assertEquals(7.0, props["videocodecid"])
-        assertEquals(10.0, props["audiocodecid"])
-        assertEquals(true, props["stereo"])
-
-        // Test Annex-B 3-byte & 4-byte NALU splitting + AVCDecoderConfigurationRecord
-        val annexB = byteArrayOf(
-            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1F,
-            0x00, 0x00, 0x01, 0x68, 0xCE.toByte(), 0x3C
-        )
-        val nalus = com.example.net.FlvMuxer.splitAnnexBNalUnits(annexB)
-        assertEquals(2, nalus.size)
-        assertEquals(0x67, nalus[0][0].toInt() and 0xFF)
-        assertEquals(0x68, nalus[1][0].toInt() and 0xFF)
-
-        val avcSeq = com.example.net.FlvMuxer.buildAvcSequenceHeader(nalus[0], nalus[1])
-        assertEquals(0x17, avcSeq[0].toInt() and 0xFF)
-        assertEquals(0x00, avcSeq[1].toInt() and 0xFF)
-        assertEquals(0x01, avcSeq[5].toInt() and 0xFF)
-
-        val aacSeq = com.example.net.FlvMuxer.buildAacSequenceHeader(byteArrayOf(0x12, 0x10))
-        assertEquals(0xAF, aacSeq[0].toInt() and 0xFF)
-        assertEquals(0x00, aacSeq[1].toInt() and 0xFF)
-    }
-
-    @Test
-    fun verifyRtmpClientHandshakeAndPublish() {
-        val server = java.net.ServerSocket(0)
-        val port = server.localPort
-        val receivedCommands = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val receivedMetaAndMediaTypes = java.util.Collections.synchronizedList(mutableListOf<Int>())
-
-        val serverThread = Thread {
-            server.use { srv ->
-                val clientSock = srv.accept()
-                clientSock.use { sock ->
-                    val bis = java.io.BufferedInputStream(sock.getInputStream())
-                    val bos = java.io.BufferedOutputStream(sock.getOutputStream())
-
-                    // Handshake C0 + C1
-                    val c0 = bis.read()
-                    assertEquals(0x03, c0)
-                    val c1 = ByteArray(1536)
-                    var off = 0
-                    while (off < 1536) off += bis.read(c1, off, 1536 - off)
-
-                    // Send S0 + S1 + S2
-                    bos.write(0x03)
-                    val s1 = ByteArray(1536) { 0x5A }
-                    bos.write(s1)
-                    bos.write(c1)
-                    bos.flush()
-
-                    // Drain C2
-                    val c2 = ByteArray(1536)
-                    off = 0
-                    while (off < 1536) off += bis.read(c2, off, 1536 - off)
-
-                    var recvChunkSize = 128
-                    val buffers = HashMap<Int, java.io.ByteArrayOutputStream>()
-                    val lengths = HashMap<Int, Int>()
-                    val types = HashMap<Int, Int>()
-
-                    fun sendServerAmf0(csid: Int, streamId: Int, build: (java.io.ByteArrayOutputStream) -> Unit) {
-                        val payloadOut = java.io.ByteArrayOutputStream()
-                        build(payloadOut)
-                        val data = payloadOut.toByteArray()
-                        bos.write(csid and 0x3F)
-                        bos.write(0); bos.write(0); bos.write(0)
-                        bos.write((data.size ushr 16) and 0xFF)
-                        bos.write((data.size ushr 8) and 0xFF)
-                        bos.write(data.size and 0xFF)
-                        bos.write(20) // MSG_AMF0_COMMAND
-                        bos.write(streamId and 0xFF)
-                        bos.write((streamId ushr 8) and 0xFF)
-                        bos.write((streamId ushr 16) and 0xFF)
-                        bos.write((streamId ushr 24) and 0xFF)
-                        bos.write(data)
-                        bos.flush()
-                    }
-
-                    while (true) {
-                        val b0 = bis.read()
-                        if (b0 < 0) break
-                        val fmt = (b0 ushr 6) and 0x03
-                        val csid = b0 and 0x3F
-                        if (fmt == 0) {
-                            val hdr = ByteArray(11)
-                            var hOff = 0
-                            while (hOff < 11) {
-                                val r = bis.read(hdr, hOff, 11 - hOff)
-                                if (r < 0) return@Thread
-                                hOff += r
-                            }
-                            val len = ((hdr[3].toInt() and 0xFF) shl 16) or
-                                ((hdr[4].toInt() and 0xFF) shl 8) or
-                                (hdr[5].toInt() and 0xFF)
-                            lengths[csid] = len
-                            types[csid] = hdr[6].toInt() and 0xFF
-                            buffers[csid] = java.io.ByteArrayOutputStream()
-                        }
-                        val buf = buffers[csid]!!
-                        val msgLen = lengths[csid] ?: 0
-                        val toRead = (msgLen - buf.size()).coerceAtMost(recvChunkSize)
-                        val chunk = ByteArray(toRead)
-                        var cOff = 0
-                        while (cOff < toRead) {
-                            val r = bis.read(chunk, cOff, toRead - cOff)
-                            if (r < 0) return@Thread
-                            cOff += r
-                        }
-                        buf.write(chunk)
-
-                        if (buf.size() >= msgLen) {
-                            val payload = buf.toByteArray()
-                            val msgType = types[csid] ?: 0
-                            buffers.remove(csid)
-                            when (msgType) {
-                                1 -> { // SetChunkSize
-                                    recvChunkSize = ((payload[0].toInt() and 0xFF) shl 24) or
-                                        ((payload[1].toInt() and 0xFF) shl 16) or
-                                        ((payload[2].toInt() and 0xFF) shl 8) or
-                                        (payload[3].toInt() and 0xFF)
-                                }
-                                20 -> { // AMF0 command
-                                    val vals = com.example.net.Amf0Codec.readAllValues(payload)
-                                    val cmd = vals.firstOrNull()?.toString() ?: ""
-                                    receivedCommands.add(cmd)
-                                    when (cmd) {
-                                        "connect" -> {
-                                            sendServerAmf0(3, 0) { out ->
-                                                com.example.net.Amf0Codec.writeString(out, "_result")
-                                                com.example.net.Amf0Codec.writeNumber(out, 1.0)
-                                                com.example.net.Amf0Codec.writeNull(out)
-                                                com.example.net.Amf0Codec.writeObject(
-                                                    out,
-                                                    mapOf("code" to "NetConnection.Connect.Success")
-                                                )
-                                            }
-                                        }
-                                        "createStream" -> {
-                                            sendServerAmf0(3, 0) { out ->
-                                                com.example.net.Amf0Codec.writeString(out, "_result")
-                                                com.example.net.Amf0Codec.writeNumber(out, 4.0)
-                                                com.example.net.Amf0Codec.writeNull(out)
-                                                com.example.net.Amf0Codec.writeNumber(out, 1.0)
-                                            }
-                                        }
-                                        "publish" -> {
-                                            assertEquals("test-yt-key", vals.getOrNull(3))
-                                            sendServerAmf0(5, 1) { out ->
-                                                com.example.net.Amf0Codec.writeString(out, "onStatus")
-                                                com.example.net.Amf0Codec.writeNumber(out, 0.0)
-                                                com.example.net.Amf0Codec.writeNull(out)
-                                                com.example.net.Amf0Codec.writeObject(
-                                                    out,
-                                                    mapOf(
-                                                        "level" to "status",
-                                                        "code" to "NetStream.Publish.Start",
-                                                        "description" to "Publishing live stream"
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        "deleteStream" -> return@Thread
-                                    }
-                                }
-                                8, 9, 18 -> receivedMetaAndMediaTypes.add(msgType)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        serverThread.isDaemon = true
-        serverThread.start()
-
-        val client = com.example.net.RtmpClient()
-        try {
-            val parsed = com.example.net.RtmpUrlParser.parse(
-                "rtmp://127.0.0.1:$port/live2",
-                "test-yt-key"
-            ).getOrThrow()
-            val result = client.connectAndPublish(parsed)
-            assertTrue("Expected RTMP connectAndPublish success, got ${result.exceptionOrNull()}", result.isSuccess)
-
-            client.sendMetaData(
-                com.example.net.FlvMuxer.buildMetaDataPayload(1280, 720, 30, 4500, 128, 44100)
-            )
-            client.sendVideoPacket(
-                com.example.net.FlvMuxer.buildAvcSequenceHeader(
-                    byteArrayOf(0x67, 0x42, 0x00, 0x1F),
-                    byteArrayOf(0x68, 0xCE.toByte(), 0x3C)
-                ),
-                0
-            )
-            client.sendAudioPacket(
-                com.example.net.FlvMuxer.buildAacSequenceHeader(byteArrayOf(0x12, 0x10)),
-                0
-            )
-            assertTrue(client.drainBytesSent() > 0L)
-        } finally {
-            client.disconnect()
-            serverThread.join(2000)
-        }
-
-        assertTrue(receivedCommands.containsAll(listOf("connect", "releaseStream", "FCPublish", "createStream", "publish")))
-        assertTrue(receivedMetaAndMediaTypes.containsAll(listOf(18, 9, 8)))
-    }
-
-    @get:org.junit.Rule
-    val composeTestRule = androidx.compose.ui.test.junit4.createComposeRule()
+    @get:Rule
+    val composeTestRule = createComposeRule()
 
     @Test
     fun verifyStartScreenUsbSetupButtonAndStatus() {
@@ -537,5 +202,303 @@ class ExampleRobolectricTest {
         assertTrue(requestedUsb)
         assertTrue(scannedUsb)
     }
-}
 
+    @Test
+    fun verifyPlayerScreenCaptureCardIsPrimaryFullScreenEvenWithFullScreenCameraLayout() {
+        val mjpegPlayer = com.example.player.MjpegPlayer {}
+        val uvcEngine = com.example.capture.UvcCaptureEngine(
+            mjpegPlayer = mjpegPlayer,
+            onStreamConfigured = { _, _, _, _ -> },
+            onError = {}
+        )
+
+        composeTestRule.setContent {
+            com.example.ui.PlayerScreen(
+                uvcCaptureEngine = uvcEngine,
+                mjpegPlayer = mjpegPlayer,
+                stats = com.example.player.PlayerStats(),
+                currentQualityMode = QualityMode.DEFAULT_720P_60,
+                supportedQualityModes = listOf(QualityMode.DEFAULT_720P_60),
+                scaleMode = com.example.player.ScaleMode.FIT,
+                isStatsOverlayVisible = false,
+                availableAudioDevices = emptyList(),
+                selectedAudioDevice = null,
+                audioVolume = 1.0f,
+                isAudioMuted = false,
+                localMonitorEnabled = false,
+                feedServerIp = "127.0.0.1",
+                feedPin = "1234",
+                isRemoteConnected = false,
+                feedbackWarningVisible = false,
+                onSelectQualityMode = {},
+                onToggleScaleMode = {},
+                onToggleStatsOverlay = {},
+                onSelectAudioDevice = {},
+                onAudioVolumeChange = {},
+                onToggleAudioMute = {},
+                onToggleLocalMonitor = {},
+                onDismissFeedbackWarning = {},
+                onNavigateBack = {},
+                cameraLayout = com.example.ui.CameraLayout.FULL_SCREEN,
+                attachedDeviceName = "USB3 HDMI Capture",
+                hasUsbPermission = true
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("surface_player_view")).assertExists()
+        composeTestRule.onNode(hasTestTag("main_camera_preview")).assertDoesNotExist()
+        composeTestRule.onNode(hasTestTag("camera_pip_preview")).assertDoesNotExist()
+        composeTestRule.onNode(hasTestTag("usb_primary_standby_view")).assertDoesNotExist()
+    }
+
+    @Test
+    fun verifyPlayerScreenDetectedCaptureCardPendingPermissionShowsUsbPrimary() {
+        val mjpegPlayer = com.example.player.MjpegPlayer {}
+        val uvcEngine = com.example.capture.UvcCaptureEngine(
+            mjpegPlayer = mjpegPlayer,
+            onStreamConfigured = { _, _, _, _ -> },
+            onError = {}
+        )
+
+        composeTestRule.setContent {
+            com.example.ui.PlayerScreen(
+                uvcCaptureEngine = uvcEngine,
+                mjpegPlayer = mjpegPlayer,
+                stats = com.example.player.PlayerStats(),
+                currentQualityMode = QualityMode.DEFAULT_720P_60,
+                supportedQualityModes = listOf(QualityMode.DEFAULT_720P_60),
+                scaleMode = com.example.player.ScaleMode.FIT,
+                isStatsOverlayVisible = false,
+                availableAudioDevices = emptyList(),
+                selectedAudioDevice = null,
+                audioVolume = 1.0f,
+                isAudioMuted = false,
+                localMonitorEnabled = false,
+                feedServerIp = "127.0.0.1",
+                feedPin = "1234",
+                isRemoteConnected = false,
+                feedbackWarningVisible = false,
+                onSelectQualityMode = {},
+                onToggleScaleMode = {},
+                onToggleStatsOverlay = {},
+                onSelectAudioDevice = {},
+                onAudioVolumeChange = {},
+                onToggleAudioMute = {},
+                onToggleLocalMonitor = {},
+                onDismissFeedbackWarning = {},
+                onNavigateBack = {},
+                attachedDeviceName = "USB3 HDMI Capture",
+                hasUsbPermission = false
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("usb_primary_standby_view")).assertExists()
+        composeTestRule.onNode(hasTestTag("usb_permission_card")).assertExists()
+        composeTestRule.onNode(hasTestTag("grant_usb_permission_button")).assertExists()
+        composeTestRule.onNode(hasTestTag("surface_player_view")).assertDoesNotExist()
+        composeTestRule.onNode(hasTestTag("main_camera_preview")).assertDoesNotExist()
+
+        composeTestRule.onNode(hasTestTag("dismiss_usb_prompt_button")).performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNode(hasTestTag("usb_primary_standby_view")).assertDoesNotExist()
+        composeTestRule.onNode(hasTestTag("camera_permission_required_box")).assertExists()
+    }
+
+    @Test
+    fun verifyPlayerScreenNoCaptureCardUsesCameraPrimaryFullScreen() {
+        val mjpegPlayer = com.example.player.MjpegPlayer {}
+        val uvcEngine = com.example.capture.UvcCaptureEngine(
+            mjpegPlayer = mjpegPlayer,
+            onStreamConfigured = { _, _, _, _ -> },
+            onError = {}
+        )
+
+        composeTestRule.setContent {
+            com.example.ui.PlayerScreen(
+                uvcCaptureEngine = uvcEngine,
+                mjpegPlayer = mjpegPlayer,
+                stats = com.example.player.PlayerStats(),
+                currentQualityMode = QualityMode.DEFAULT_720P_60,
+                supportedQualityModes = emptyList(),
+                scaleMode = com.example.player.ScaleMode.FIT,
+                isStatsOverlayVisible = false,
+                availableAudioDevices = emptyList(),
+                selectedAudioDevice = null,
+                audioVolume = 1.0f,
+                isAudioMuted = false,
+                localMonitorEnabled = false,
+                feedServerIp = "127.0.0.1",
+                feedPin = "1234",
+                isRemoteConnected = false,
+                feedbackWarningVisible = false,
+                onSelectQualityMode = {},
+                onToggleScaleMode = {},
+                onToggleStatsOverlay = {},
+                onSelectAudioDevice = {},
+                onAudioVolumeChange = {},
+                onToggleAudioMute = {},
+                onToggleLocalMonitor = {},
+                onDismissFeedbackWarning = {},
+                onNavigateBack = {},
+                attachedDeviceName = null,
+                hasUsbPermission = false
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("surface_player_view")).assertDoesNotExist()
+        composeTestRule.onNode(hasTestTag("usb_primary_standby_view")).assertDoesNotExist()
+        composeTestRule.onNode(hasTestTag("camera_permission_required_box")).assertExists()
+    }
+
+    @Test
+    fun verifyCameraSettingsSheetHidesFullScreenWhenCaptureCardActive() {
+        composeTestRule.setContent {
+            com.example.ui.CameraSettingsSheet(
+                cameraLayout = com.example.ui.CameraLayout.OFF,
+                cameraPipSize = com.example.ui.CameraPipSize.LARGE,
+                cameraAspectRatio = com.example.ui.CameraAspectRatio.RATIO_4_3,
+                cameraBorder = true,
+                cameraFront = false,
+                hasUsbCapture = true,
+                onSelectLayout = {},
+                onSelectSize = {},
+                onSelectAspectRatio = {},
+                onToggleBorder = {},
+                onFlipCamera = {},
+                onDismiss = {}
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("select_camera_layout_PIP_TOP_LEFT")).assertExists()
+        composeTestRule.onNode(hasTestTag("select_camera_layout_FULL_SCREEN")).assertDoesNotExist()
+    }
+
+    @Test
+    fun verifyAcousticFeedbackDetectorIgnoresUsbCaptureAndMutedOrMonitorOff() {
+        val detector = com.example.audio.AcousticFeedbackDetector()
+
+        // 1. Digital USB HDMI capture card audio at max peak/RMS must never trigger feedback
+        repeat(100) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = true,
+                    localMonitorActive = true,
+                    isMuted = false,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = false,
+                    peakAbs = 32767,
+                    rms = 25000.0
+                )
+            )
+        }
+
+        // 2. Built-in mic with local monitor OFF must never trigger feedback
+        repeat(100) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = false,
+                    localMonitorActive = false,
+                    isMuted = false,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = false,
+                    peakAbs = 32767,
+                    rms = 25000.0
+                )
+            )
+        }
+
+        // 3. Built-in mic while muted must never trigger feedback
+        repeat(100) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = false,
+                    localMonitorActive = true,
+                    isMuted = true,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = false,
+                    peakAbs = 32767,
+                    rms = 25000.0
+                )
+            )
+        }
+
+        // 4. Built-in mic with wired/BT headphones must never trigger feedback
+        repeat(100) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = false,
+                    localMonitorActive = true,
+                    isMuted = false,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = true,
+                    peakAbs = 32767,
+                    rms = 25000.0
+                )
+            )
+        }
+
+        // 5. Normal loud speech / brief peaks (high peak, moderate RMS) must not trigger
+        repeat(100) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = false,
+                    localMonitorActive = true,
+                    isMuted = false,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = false,
+                    peakAbs = 32600,
+                    rms = 10000.0
+                )
+            )
+        }
+    }
+
+    @Test
+    fun verifyAcousticFeedbackDetectorTriggersOnlyOnSustainedBuiltInMicHowl() {
+        val detector = com.example.audio.AcousticFeedbackDetector()
+
+        // Warmup frames (15) do not trigger
+        repeat(com.example.audio.AudioCaptureEngine.FEEDBACK_WARMUP_FRAMES) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = false,
+                    localMonitorActive = true,
+                    isMuted = false,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = false,
+                    peakAbs = 32600,
+                    rms = 22000.0
+                )
+            )
+        }
+
+        // First 39 sustained howl frames do not trigger yet
+        repeat(com.example.audio.AudioCaptureEngine.FEEDBACK_CONSECUTIVE_FRAMES - 1) {
+            assertFalse(
+                detector.processBlock(
+                    isUsbInput = false,
+                    localMonitorActive = true,
+                    isMuted = false,
+                    effectiveGain = 1.0f,
+                    isExternalOutput = false,
+                    peakAbs = 32600,
+                    rms = 22000.0
+                )
+            )
+        }
+
+        // 40th consecutive sustained howl frame triggers once and resets
+        assertTrue(
+            detector.processBlock(
+                isUsbInput = false,
+                localMonitorActive = true,
+                isMuted = false,
+                effectiveGain = 1.0f,
+                isExternalOutput = false,
+                peakAbs = 32600,
+                rms = 22000.0
+            )
+        )
+    }
+}

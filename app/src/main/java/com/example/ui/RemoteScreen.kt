@@ -173,14 +173,10 @@ fun RemoteScreen(
                 .fillMaxSize()
                 .padding(horizontal = 14.dp, vertical = 6.dp)
         ) {
-            // 1. Slim Top Bar: [Connected] on left, STREAM CAPTURE + ON AIR / REC tally in center, Setup on right
+            // 1. Slim Top Bar: [Connected] on left, STREAM CAPTURE in center, Setup on right
             RemoteTopBar(
                 connectionStatus = connectionStatus,
                 latencyMs = latencyMs,
-                isLiveStreaming = isConnected && feedState.isLiveStreaming,
-                streamPlatform = feedState.streamPlatform,
-                isRecording = isConnected && feedState.isRecording,
-                recordingDurationSec = feedState.recordingDurationSec,
                 onBack = requestLeave,
                 onOpenSetup = { showConnectionSheet = true },
                 onReconnect = onReconnect
@@ -341,10 +337,6 @@ fun RemoteScreen(
 private fun RemoteTopBar(
     connectionStatus: ConnectionStatus,
     latencyMs: Long,
-    isLiveStreaming: Boolean,
-    streamPlatform: String,
-    isRecording: Boolean,
-    recordingDurationSec: Int,
     onBack: () -> Unit,
     onOpenSetup: () -> Unit,
     onReconnect: () -> Unit
@@ -411,54 +403,16 @@ private fun RemoteTopBar(
             }
         }
 
-        // Center: Title + live ON AIR / REC tally pills
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "STREAM CAPTURE",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Black,
-                    color = Color.White,
-                    letterSpacing = 1.2.sp,
-                    fontSize = 14.sp
-                )
+        // Center: Title matching screenshot
+        Text(
+            text = "STREAM CAPTURE",
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                letterSpacing = 1.2.sp,
+                fontSize = 14.sp
             )
-            if (isLiveStreaming) {
-                Surface(
-                    color = Color(0xFFDC2626),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.testTag("remote_on_air_badge")
-                ) {
-                    Text(
-                        text = "LIVE${if (streamPlatform.isNotBlank()) " • ${streamPlatform.uppercase()}" else ""}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color.White,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 9.sp
-                        ),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-            if (isRecording) {
-                Surface(
-                    color = Color(0xFF991B1B),
-                    shape = RoundedCornerShape(999.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF87171)),
-                    modifier = Modifier.testTag("remote_rec_badge")
-                ) {
-                    Text(
-                        text = String.format("REC %02d:%02d", recordingDurationSec / 60, recordingDurationSec % 60),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp
-                        ),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
+        )
 
         // Right: Setup gear icon button matching image
         Row(
@@ -1022,17 +976,8 @@ private fun ShortcutGridSection(
 
                         if (shortcut != null) {
                             val isSelected = when (shortcut.id) {
-                                com.example.net.ShortcutConfig.ACTION_START_STREAM -> feedState.isLiveStreaming
-                                com.example.net.ShortcutConfig.ACTION_END_STREAM -> !feedState.isLiveStreaming
-                                com.example.net.ShortcutConfig.ACTION_START_REC -> feedState.isRecording
-                                com.example.net.ShortcutConfig.ACTION_STOP_REC -> !feedState.isRecording
-                                com.example.net.ShortcutConfig.ACTION_MUTE_MIC -> feedState.micMuted
                                 com.example.net.ShortcutConfig.ACTION_LISTEN_MONITOR -> feedState.localMonitor
-                                com.example.net.ShortcutConfig.ACTION_LOWER_THIRD -> feedState.lowerThirdVisible
-                                com.example.net.ShortcutConfig.ACTION_TICKER -> feedState.tickerVisible
-                                com.example.net.ShortcutConfig.ACTION_SCENE_SLATE -> feedState.activeScene != "LIVE"
-                                com.example.net.ShortcutConfig.ACTION_PNG_OVERLAY -> feedState.overlayVisible
-                                com.example.net.ShortcutConfig.ACTION_GRID_GUIDES -> feedState.gridGuidesVisible
+                                com.example.net.ShortcutConfig.ACTION_MUTE_MIC -> feedState.micMuted
                                 else -> activeShortcuts.contains(shortcut.id)
                             }
 

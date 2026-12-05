@@ -1,5 +1,5 @@
 package com.example
- 
+
 import com.example.ui.CameraAspectRatio
 import com.example.ui.CameraLayout
 import com.example.ui.CameraPipSize
@@ -53,29 +53,46 @@ class ExampleUnitTest {
     @Test
     fun verifyShortcutConfig() {
         val enabledPages = com.example.net.ShortcutConfig.getEnabledPages()
-        assertEquals(4, enabledPages.size)
+        assertEquals(3, enabledPages.size)
         assertEquals("STREAM_REC", enabledPages[0].id)
-        assertEquals("BROADCAST_GFX", enabledPages[1].id)
-        assertEquals("PNG_OVERLAY", enabledPages[2].id)
-        assertEquals("CAMERA", enabledPages[3].id)
+        assertEquals("PNG_OVERLAY", enabledPages[1].id)
+        assertEquals("CAMERA", enabledPages[2].id)
 
-        // Page A should have all 6 live shortcuts unlocked (START/END STREAM, START/STOP REC, MUTE, LISTEN)
+        // Page A: STREAM / REC
         val pageAButtons = enabledPages[0].buttons
         assertEquals(6, pageAButtons.size)
-        assertTrue(pageAButtons.none { it.isSoon })
-        assertTrue(pageAButtons.all { it.isClickable })
         assertEquals(com.example.net.ShortcutConfig.ACTION_START_STREAM, pageAButtons[0].id)
+        assertTrue(pageAButtons[0].isSoon)
+        assertFalse(pageAButtons[0].isClickable)
         assertEquals(com.example.net.ShortcutConfig.ACTION_END_STREAM, pageAButtons[1].id)
+        assertTrue(pageAButtons[1].isSoon)
+        assertFalse(pageAButtons[1].isClickable)
         assertEquals(com.example.net.ShortcutConfig.ACTION_START_REC, pageAButtons[2].id)
+        assertTrue(pageAButtons[2].isSoon)
+        assertFalse(pageAButtons[2].isClickable)
         assertEquals(com.example.net.ShortcutConfig.ACTION_STOP_REC, pageAButtons[3].id)
+        assertTrue(pageAButtons[3].isSoon)
+        assertFalse(pageAButtons[3].isClickable)
         assertEquals(com.example.net.ShortcutConfig.ACTION_MUTE_MIC, pageAButtons[4].id)
+        assertFalse(pageAButtons[4].isSoon)
+        assertTrue(pageAButtons[4].isClickable)
         assertEquals(com.example.net.ShortcutConfig.ACTION_LISTEN_MONITOR, pageAButtons[5].id)
+        assertFalse(pageAButtons[5].isSoon)
+        assertTrue(pageAButtons[5].isClickable)
 
-        // Page B should have 6 Broadcast GFX shortcuts unlocked
+        // Page B: PNG OVERLAY
         val pageBButtons = enabledPages[1].buttons
-        assertEquals(6, pageBButtons.size)
-        assertTrue(pageBButtons.none { it.isSoon })
-        assertTrue(pageBButtons.all { it.isClickable })
+        assertEquals(2, pageBButtons.size)
+        assertEquals(com.example.net.ShortcutConfig.ACTION_PNG_OVERLAY, pageBButtons[0].id)
+        assertEquals(com.example.net.ShortcutConfig.ACTION_FIT_FILL, pageBButtons[1].id)
+
+        // Page C: CAMERA
+        val pageCButtons = enabledPages[2].buttons
+        assertEquals(4, pageCButtons.size)
+        assertEquals(com.example.net.ShortcutConfig.ACTION_CAMERA_PIP, pageCButtons[0].id)
+        assertEquals(com.example.net.ShortcutConfig.ACTION_FLIP_CAMERA, pageCButtons[1].id)
+        assertEquals(com.example.net.ShortcutConfig.ACTION_PIP_SIZE, pageCButtons[2].id)
+        assertEquals(com.example.net.ShortcutConfig.ACTION_ASPECT_RATIO, pageCButtons[3].id)
     }
 
     @Test

@@ -111,19 +111,23 @@ class UsbMonitorManager(
         return false
     }
 
+    fun isLikelyCaptureDevice(device: UsbDevice): Boolean {
+        if (isUvcDevice(device)) return true
+        return device.deviceClass != UsbConstants.USB_CLASS_HUB &&
+            device.deviceClass != UsbConstants.USB_CLASS_HID
+    }
+
     fun getConnectedUvcDevices(): List<UsbDevice> {
-        val deviceList = mutableListOf<UsbDevice>()
         val deviceMap = usbManager.deviceList
-        for (device in deviceMap.values) {
-            if (isUvcDevice(device)) {
-                deviceList.add(device)
-            }
+        val uvcDevices = deviceMap.values.filter { isUvcDevice(it) }
+        if (uvcDevices.isNotEmpty()) {
+            return uvcDevices
         }
-        // If no device strictly matches Video class, check all devices as some dongles report MISC
-        if (deviceList.isEmpty()) {
-            deviceList.addAll(deviceMap.values)
+        // If no device strictly matches Video class, check non-hub/non-HID devices as some dongles report MISC
+        return deviceMap.values.filter {
+            it.deviceClass != UsbConstants.USB_CLASS_HUB &&
+                it.deviceClass != UsbConstants.USB_CLASS_HID
         }
-        return deviceList
     }
 
     fun hasPermission(device: UsbDevice): Boolean {

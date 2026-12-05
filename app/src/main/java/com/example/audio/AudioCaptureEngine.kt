@@ -54,8 +54,10 @@ class AudioCaptureEngine(
     companion object {
         private const val TAG = "AudioCaptureEngine"
         private const val SAMPLE_RATE = 48000 // Standard HDMI capture card sample rate
-        private const val FEEDBACK_THRESHOLD = 32000
-        private const val FEEDBACK_CONSECUTIVE_FRAMES = 12
+        internal const val FEEDBACK_PEAK_THRESHOLD = 32400
+        internal const val FEEDBACK_RMS_THRESHOLD = 18000.0
+        internal const val FEEDBACK_CONSECUTIVE_FRAMES = 40 // ~400 ms sustained howling
+        internal const val FEEDBACK_WARMUP_FRAMES = 15 // ~150 ms startup grace
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -87,11 +89,12 @@ class AudioCaptureEngine(
 
     @Volatile
     private var localMonitorEnabled = true
+    @Volatile
+    private var autoDisabledMonitorForBuiltInMic = false
 
-    // External listener for 20 Hz meters, UDP audio streamer tap, and RTMP live encoder tap
+    // External listener for 20 Hz meters and UDP audio streamer tap
     var onMetersCalculated: ((mic: Protocol.SourceMeter, capture: Protocol.SourceMeter) -> Unit)? = null
     var audioStreamer: AudioStreamer? = null
-    var onPcmAudioChunk: ((ShortArray, Int) -> Unit)? = null
 
     // Human-readable live status for the Feed HUD (device, route, level, mute flags)
     var onStatus: ((String) -> Unit)? = null
@@ -102,7 +105,12 @@ class AudioCaptureEngine(
     private var selectedDevice: AudioInputDevice? = null
     private var availableDevices: List<AudioInputDevice> = emptyList()
 
-    private var feedbackTriggerCount = 0
+    private val feedbackDetector = AcousticFeedbackDetector(
+        peakThreshold = FEEDBACK_PEAK_THRESHOLD,
+        rmsThreshold = FEEDBACK_RMS_THRESHOLD,
+        requiredConsecutiveFrames = FEEDBACK_CONSECUTIVE_FRAMES,
+        warmupFrames = FEEDBACK_WARMUP_FRAMES
+    )
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -214,13 +222,33 @@ class AudioCaptureEngine(
         }
     }
 
+    private fun hasExternalAudioOutputConnected(): Boolean {
+        return try {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                isHeadphoneOrExternalOutputType(it.type)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun selectDevice(device: AudioInputDevice, isAutoSwitch: Boolean = false) {
         selectedDevice = device
 
         if (device.isBuiltInMic) {
-            // Howl-round warning: phone mic near speaker can create acoustic feedback
+            // Howl-round protection: built-in mic near loudspeaker can create acoustic feedback.
+            // Keep local speaker monitor off when no headphones/external output are connected,
+            // so unmuting the mic for streaming won't cause an immediate speaker loop.
+            if (!hasExternalAudioOutputConnected() && localMonitorEnabled) {
+                localMonitorEnabled = false
+                autoDisabledMonitorForBuiltInMic = true
+            }
             isMuted = true
             onHowlRoundWarning()
+        } else if (device.isUsb && autoDisabledMonitorForBuiltInMic) {
+            // Restore speaker monitor when switching back to digital USB HDMI capture
+            localMonitorEnabled = true
+            autoDisabledMonitorForBuiltInMic = false
         }
 
         restartAudioPipeline()
@@ -268,6 +296,8 @@ class AudioCaptureEngine(
 
     fun setLocalMonitorEnabled(enabled: Boolean) {
         localMonitorEnabled = enabled
+        autoDisabledMonitorForBuiltInMic = false
+        feedbackDetector.reset()
         Log.i(TAG, "Local monitor enabled set to: $enabled")
     }
 
@@ -513,25 +543,38 @@ class AudioCaptureEngine(
             }
             if (capPeakShort == 0) silentBlocks++ else silentBlocks = 0
 
-            // Anti-feedback guard
-            if (capPeakShort >= FEEDBACK_THRESHOLD) {
-                feedbackTriggerCount++
-                if (feedbackTriggerCount >= FEEDBACK_CONSECUTIVE_FRAMES) {
-                    Log.w(TAG, "Acoustic feedback howl-round detected! Auto-muting audio.")
-                    isMuted = true
-                    feedbackTriggerCount = 0
-                    onFeedbackDetected()
-                }
-            } else {
-                feedbackTriggerCount = 0
-            }
-
             val capPeakDb = if (capPeakShort > 0) {
                 (20.0 * log10(capPeakShort / 32768.0)).toFloat().coerceIn(-60f, 0f)
             } else -60f
-            val capRmsDb = run {
-                val rms = sqrt(capSumSquares / shortsRead)
-                if (rms > 0) (20.0 * log10(rms / 32768.0)).toFloat().coerceIn(-60f, 0f) else -60f
+            val capRms = sqrt(capSumSquares / shortsRead)
+            val capRmsDb = if (capRms > 0) {
+                (20.0 * log10(capRms / 32768.0)).toFloat().coerceIn(-60f, 0f)
+            } else -60f
+
+            // Anti-feedback guard: only runs when speaker monitoring is genuinely active on a non-USB mic
+            // and the output is NOT routed to headphones/external audio.
+            val effectiveOutGain = captureGain * currentVolume
+            val routedOut = try {
+                track.routedDevice
+            } catch (_: Throwable) {
+                null
+            }
+            val externalOutput = isHeadphoneOrExternalOutputType(routedOut?.type)
+            if (feedbackDetector.processBlock(
+                    isUsbInput = inputDev.isUsb,
+                    localMonitorActive = localMonitorEnabled,
+                    isMuted = isMuted || captureMuted,
+                    effectiveGain = effectiveOutGain,
+                    isExternalOutput = externalOutput,
+                    peakAbs = capPeakShort,
+                    rms = capRms
+                )
+            ) {
+                Log.w(TAG, "Acoustic feedback howl-round detected! Auto-muting speaker monitor and audio.")
+                isMuted = true
+                localMonitorEnabled = false
+                autoDisabledMonitorForBuiltInMic = false
+                onFeedbackDetected()
             }
 
             // Secondary mic
@@ -599,8 +642,6 @@ class AudioCaptureEngine(
 
             // UDP stream to the Remote (capture card audio only, never the mic)
             audioStreamer?.sendPcmChunk(pcmBuffer, shortsRead, now)
-            // RTMP live stream AAC encoder tap (mixed 48 kHz stereo PCM)
-            onPcmAudioChunk?.invoke(pcmBuffer, shortsRead)
 
             // Local monitor on the Feed. Non-blocking, and skipped entirely when off, so the tablet's
             // own audio clock never paces (and so never disturbs) the stream sent to the Remote.
@@ -636,5 +677,71 @@ class AudioCaptureEngine(
 
     fun release() {
         stop()
+    }
+}
+
+internal fun isHeadphoneOrExternalOutputType(deviceType: Int?): Boolean {
+    if (deviceType == null) return false
+    return deviceType == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+        deviceType == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+        deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+        deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+        deviceType == AudioDeviceInfo.TYPE_USB_DEVICE ||
+        deviceType == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+        deviceType == AudioDeviceInfo.TYPE_HDMI ||
+        deviceType == AudioDeviceInfo.TYPE_HDMI_ARC ||
+        deviceType == AudioDeviceInfo.TYPE_LINE_ANALOG ||
+        deviceType == AudioDeviceInfo.TYPE_LINE_DIGITAL ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && deviceType == AudioDeviceInfo.TYPE_USB_HEADSET) ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+            deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+            deviceType == AudioDeviceInfo.TYPE_HDMI_EARC
+        ))
+}
+
+internal class AcousticFeedbackDetector(
+    private val peakThreshold: Int = AudioCaptureEngine.FEEDBACK_PEAK_THRESHOLD,
+    private val rmsThreshold: Double = AudioCaptureEngine.FEEDBACK_RMS_THRESHOLD,
+    private val requiredConsecutiveFrames: Int = AudioCaptureEngine.FEEDBACK_CONSECUTIVE_FRAMES,
+    private val warmupFrames: Int = AudioCaptureEngine.FEEDBACK_WARMUP_FRAMES
+) {
+    private var activePlaybackFrames = 0
+    private var consecutiveHotFrames = 0
+
+    fun reset() {
+        activePlaybackFrames = 0
+        consecutiveHotFrames = 0
+    }
+
+    fun processBlock(
+        isUsbInput: Boolean,
+        localMonitorActive: Boolean,
+        isMuted: Boolean,
+        effectiveGain: Float,
+        isExternalOutput: Boolean,
+        peakAbs: Int,
+        rms: Double
+    ): Boolean {
+        if (isUsbInput || !localMonitorActive || isMuted || effectiveGain <= 0.05f || isExternalOutput) {
+            reset()
+            return false
+        }
+
+        if (activePlaybackFrames < warmupFrames) {
+            activePlaybackFrames++
+            consecutiveHotFrames = 0
+            return false
+        }
+
+        if (peakAbs >= peakThreshold && rms >= rmsThreshold) {
+            consecutiveHotFrames++
+            if (consecutiveHotFrames >= requiredConsecutiveFrames) {
+                reset()
+                return true
+            }
+        } else {
+            consecutiveHotFrames = 0
+        }
+        return false
     }
 }
