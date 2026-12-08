@@ -113,8 +113,10 @@ class UsbMonitorManager(
 
     fun isLikelyCaptureDevice(device: UsbDevice): Boolean {
         if (isUvcDevice(device)) return true
-        return device.deviceClass != UsbConstants.USB_CLASS_HUB &&
-            device.deviceClass != UsbConstants.USB_CLASS_HID
+        val interfaceClasses = List(device.interfaceCount) { idx ->
+            device.getInterface(idx).interfaceClass
+        }
+        return isLikelyVideoCaptureDescriptor(device.deviceClass, interfaceClasses)
     }
 
     fun getConnectedUvcDevices(): List<UsbDevice> {
@@ -123,11 +125,7 @@ class UsbMonitorManager(
         if (uvcDevices.isNotEmpty()) {
             return uvcDevices
         }
-        // If no device strictly matches Video class, check non-hub/non-HID devices as some dongles report MISC
-        return deviceMap.values.filter {
-            it.deviceClass != UsbConstants.USB_CLASS_HUB &&
-                it.deviceClass != UsbConstants.USB_CLASS_HID
-        }
+        return deviceMap.values.filter { isLikelyCaptureDevice(it) }
     }
 
     fun hasPermission(device: UsbDevice): Boolean {
@@ -150,4 +148,40 @@ class UsbMonitorManager(
         }
         return "USB Video Capture (${device.deviceName})"
     }
+}
+
+internal fun isLikelyVideoCaptureDescriptor(
+    deviceClass: Int,
+    interfaceClasses: List<Int>
+): Boolean {
+    if (deviceClass == UsbMonitorManager.USB_CLASS_VIDEO ||
+        interfaceClasses.any { it == UsbMonitorManager.USB_CLASS_VIDEO }
+    ) {
+        return true
+    }
+
+    if (deviceClass == UsbConstants.USB_CLASS_HUB ||
+        deviceClass == UsbConstants.USB_CLASS_HID ||
+        deviceClass == UsbConstants.USB_CLASS_AUDIO ||
+        deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
+        deviceClass == UsbConstants.USB_CLASS_PRINTER ||
+        deviceClass == UsbConstants.USB_CLASS_COMM ||
+        deviceClass == UsbConstants.USB_CLASS_WIRELESS_CONTROLLER
+    ) {
+        return false
+    }
+
+    // Any USB device carrying Audio without a UVC Video interface is a USB headset, DAC, or mic
+    if (interfaceClasses.any { it == UsbConstants.USB_CLASS_AUDIO }) {
+        return false
+    }
+
+    // Only accept vendor-specific non-audio/non-HID/non-storage dongles
+    return interfaceClasses.any { it == UsbConstants.USB_CLASS_VENDOR_SPEC } &&
+        interfaceClasses.none {
+            it == UsbConstants.USB_CLASS_HID ||
+                it == UsbConstants.USB_CLASS_HUB ||
+                it == UsbConstants.USB_CLASS_MASS_STORAGE ||
+                it == UsbConstants.USB_CLASS_PRINTER
+        }
 }

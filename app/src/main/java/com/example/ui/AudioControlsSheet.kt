@@ -14,20 +14,24 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -60,10 +64,13 @@ fun AudioControlsSheet(
     volume: Float,
     isMuted: Boolean,
     localMonitorEnabled: Boolean = true,
+    hasAudioPermission: Boolean = true,
     onSelectDevice: (AudioInputDevice) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
     onToggleLocalMonitor: () -> Unit = {},
+    onRequestAudioPermission: () -> Unit = {},
+    onRefreshAudioDevices: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -77,6 +84,7 @@ fun AudioControlsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .navigationBarsPadding()
@@ -112,6 +120,51 @@ fun AudioControlsSheet(
                         contentDescription = "Close",
                         tint = Color(0xFFAAAAAA)
                     )
+                }
+            }
+
+            // Audio / Mic Permission Banner if missing
+            if (!hasAudioPermission) {
+                Surface(
+                    color = Color(0xFF3E1C1C),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF4444)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .testTag("audio_permission_banner")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Audio Capture Permission Required",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFCA5A5)
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Android requires Microphone/Audio permission to read USB HDMI capture card audio.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color(0xFFFEE2E2),
+                                fontSize = 11.sp
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onRequestAudioPermission,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("grant_audio_permission_button")
+                        ) {
+                            Text("Grant Audio Permission", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
@@ -286,11 +339,38 @@ fun AudioControlsSheet(
                 }
             }
 
-            Text(
-                text = "Available Input Devices (Defaults to HDMI USB Capture Audio):",
-                style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF9E9E9E)),
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Available Input Devices (USB Capture First):",
+                    style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF9E9E9E)),
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onRefreshAudioDevices,
+                    modifier = Modifier.testTag("refresh_audio_devices_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh Audio Devices",
+                        tint = Color(0xFF60A5FA),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Refresh",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color(0xFF60A5FA),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    )
+                }
+            }
 
             // Audio Input Devices List
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -375,6 +455,14 @@ private fun AudioDeviceItem(
                         text = "Preferred HDMI Capture Source (Low Latency)",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color(0xFFA5D6A7),
+                            fontSize = 11.sp
+                        )
+                    )
+                } else if (device.isUsbHeadset) {
+                    Text(
+                        text = "USB Headset Mic (Used for monitor headphones too)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color(0xFF90CAF9),
                             fontSize = 11.sp
                         )
                     )

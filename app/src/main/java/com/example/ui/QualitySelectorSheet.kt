@@ -3,6 +3,7 @@ package com.example.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,8 +53,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.capture.QualityMode
+import com.example.player.ColorGradePreset
 import com.example.player.PlayerStats
 import com.example.player.UpscaleMode
+import com.example.player.UpscalerAlgorithm
 import com.example.player.VideoEnhancementConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,6 +74,15 @@ fun QualitySelectorSheet(
     onSetSharpening: (Float) -> Unit = {},
     onSelectUpscaleMode: (UpscaleMode) -> Unit = {},
     onSetForceAspect43: (Boolean) -> Unit = {},
+    onSelectUpscalerAlgorithm: (UpscalerAlgorithm) -> Unit = {},
+    onSetCompositeCleanup: (Float) -> Unit = {},
+    onSetDebanding: (Float) -> Unit = {},
+    onSelectColorGradePreset: (ColorGradePreset) -> Unit = {},
+    onSetBlackLevelExpand: (Float) -> Unit = {},
+    onSetContrast: (Float) -> Unit = {},
+    onSetVibrance: (Float) -> Unit = {},
+    onSetWarmth: (Float) -> Unit = {},
+    onSetScanlines: (Float) -> Unit = {},
     onResetEnhancement: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -207,6 +219,15 @@ fun QualitySelectorSheet(
                 onSetSharpening = onSetSharpening,
                 onSelectUpscaleMode = onSelectUpscaleMode,
                 onSetForceAspect43 = onSetForceAspect43,
+                onSelectUpscalerAlgorithm = onSelectUpscalerAlgorithm,
+                onSetCompositeCleanup = onSetCompositeCleanup,
+                onSetDebanding = onSetDebanding,
+                onSelectColorGradePreset = onSelectColorGradePreset,
+                onSetBlackLevelExpand = onSetBlackLevelExpand,
+                onSetContrast = onSetContrast,
+                onSetVibrance = onSetVibrance,
+                onSetWarmth = onSetWarmth,
+                onSetScanlines = onSetScanlines,
                 onReset = onResetEnhancement
             )
         }
@@ -222,6 +243,15 @@ private fun VideoEnhancementSection(
     onSetSharpening: (Float) -> Unit,
     onSelectUpscaleMode: (UpscaleMode) -> Unit,
     onSetForceAspect43: (Boolean) -> Unit,
+    onSelectUpscalerAlgorithm: (UpscalerAlgorithm) -> Unit,
+    onSetCompositeCleanup: (Float) -> Unit,
+    onSetDebanding: (Float) -> Unit,
+    onSelectColorGradePreset: (ColorGradePreset) -> Unit,
+    onSetBlackLevelExpand: (Float) -> Unit,
+    onSetContrast: (Float) -> Unit,
+    onSetVibrance: (Float) -> Unit,
+    onSetWarmth: (Float) -> Unit,
+    onSetScanlines: (Float) -> Unit,
     onReset: () -> Unit
 ) {
     Column(
@@ -540,6 +570,247 @@ private fun VideoEnhancementSection(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "UPSCALER SHADER ENGINE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color(0xFF94A3B8),
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 10.sp
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val algorithms = UpscalerAlgorithm.values().toList()
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        algorithms.chunked(2).forEach { rowAlgos ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowAlgos.forEach { algo ->
+                                    val selected = config.upscalerAlgorithm == algo
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) Color(0xFF1D4ED8) else Color(0xFF141824),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (selected) Color(0xFF60A5FA) else Color(0xFF333A4D)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable(enabled = config.enabled) {
+                                                onSelectUpscalerAlgorithm(algo)
+                                            }
+                                            .testTag("enhancement_algo_${algo.name}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = algo.label,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            )
+                                            Text(
+                                                text = algo.subtitle,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = if (selected) Color(0xFFBFDBFE) else Color(0xFF94A3B8),
+                                                    fontSize = 10.sp
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Composite Signal Cleanup & Gradient Debanding
+            Surface(
+                color = Color(0xFF1B1F2C),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3144)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(
+                        text = "ANALOGUE SIGNAL CLEANUP",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color(0xFF93C5FD),
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    EnhancementSliderRow(
+                        title = "Composite Dot-Crawl & Rainbowing",
+                        subtitle = if (config.compositeCleanup <= 0.005f) {
+                            "Disabled (0%)"
+                        } else {
+                            "${(config.compositeCleanup * 100).toInt()}% • YIQ chroma bleed & edge crawl cleanup"
+                        },
+                        value = config.compositeCleanup,
+                        valueRange = 0f..1f,
+                        enabled = config.enabled,
+                        onValueChange = onSetCompositeCleanup,
+                        testTag = "enhancement_composite_slider"
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    EnhancementSliderRow(
+                        title = "8-Bit Gradient Debanding",
+                        subtitle = if (config.debanding <= 0.005f) {
+                            "Disabled (0%)"
+                        } else {
+                            "${(config.debanding * 100).toInt()}% • Smooths MJPEG sky & dark shadow contours"
+                        },
+                        value = config.debanding,
+                        valueRange = 0f..1f,
+                        enabled = config.enabled,
+                        onValueChange = onSetDebanding,
+                        testTag = "enhancement_deband_slider"
+                    )
+                }
+            }
+
+            // Analogue Color Grader Presets & Fine-Tuning
+            Surface(
+                color = Color(0xFF1B1F2C),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3144)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        text = "ANALOGUE COLOUR GRADER",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color(0xFF93C5FD),
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ColorGradePreset.values().forEach { preset ->
+                            val selected = config.colorGradePreset == preset
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) Color(0xFF2563EB) else Color(0xFF141824),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selected) Color(0xFF60A5FA) else Color(0xFF333A4D)
+                                ),
+                                modifier = Modifier
+                                    .clickable(enabled = config.enabled) {
+                                        onSelectColorGradePreset(preset)
+                                    }
+                                    .testTag("enhancement_preset_${preset.name}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = preset.subtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (selected) Color(0xFFBFDBFE) else Color(0xFF94A3B8),
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    EnhancementSliderRow(
+                        title = "Black Level Expand (16–235 Fix)",
+                        subtitle = if (config.blackLevelExpand <= 0.005f) {
+                            "Off (0%) • Leaves limited HDMI blacks untouched"
+                        } else {
+                            "${(config.blackLevelExpand * 100).toInt()}% • Fixes washed-out grey blacks"
+                        },
+                        value = config.blackLevelExpand,
+                        valueRange = 0f..1f,
+                        enabled = config.enabled,
+                        onValueChange = onSetBlackLevelExpand,
+                        testTag = "enhancement_black_slider"
+                    )
+
+                    EnhancementSliderRow(
+                        title = "Contrast Punch",
+                        subtitle = "${(config.contrast * 100).toInt()}% • Dynamic S-curve tonal depth",
+                        value = config.contrast,
+                        valueRange = 0.8f..1.5f,
+                        enabled = config.enabled,
+                        onValueChange = onSetContrast,
+                        testTag = "enhancement_contrast_slider"
+                    )
+
+                    EnhancementSliderRow(
+                        title = "Perceptual Color Vibrance",
+                        subtitle = if (config.vibrance <= 0.005f) {
+                            "Neutral (0%)"
+                        } else {
+                            "${(config.vibrance * 100).toInt()}% • Lifts muted hues without clipping skin tones"
+                        },
+                        value = config.vibrance,
+                        valueRange = 0f..1f,
+                        enabled = config.enabled,
+                        onValueChange = onSetVibrance,
+                        testTag = "enhancement_vibrance_slider"
+                    )
+
+                    EnhancementSliderRow(
+                        title = "Phosphor Warmth / Temperature",
+                        subtitle = when {
+                            config.warmth > 0.04f -> "Warm +${(config.warmth * 100).toInt()}% (9300K->6500K CRT glow)"
+                            config.warmth < -0.04f -> "Cool ${(config.warmth * 100).toInt()}% (Crisp daylight)"
+                            else -> "Neutral Balance (0%)"
+                        },
+                        value = config.warmth,
+                        valueRange = -1f..1f,
+                        enabled = config.enabled,
+                        onValueChange = onSetWarmth,
+                        testTag = "enhancement_warmth_slider"
+                    )
+
+                    EnhancementSliderRow(
+                        title = "CRT Scanlines",
+                        subtitle = if (config.scanlines <= 0.005f) {
+                            "Off (Progressive clean output)"
+                        } else {
+                            "${(config.scanlines * 100).toInt()}% • Subtle aperture grille scanlines"
+                        },
+                        value = config.scanlines,
+                        valueRange = 0f..1f,
+                        enabled = config.enabled,
+                        onValueChange = onSetScanlines,
+                        testTag = "enhancement_scanlines_slider"
+                    )
                 }
             }
 
@@ -568,6 +839,48 @@ private fun VideoEnhancementSection(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun EnhancementSliderRow(
+    title: String,
+    subtitle: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    enabled: Boolean,
+    onValueChange: (Float) -> Unit,
+    testTag: String
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold
+            )
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = Color(0xFF94A3B8),
+                fontSize = 10.sp
+            )
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = Color(0xFF60A5FA),
+                activeTrackColor = Color(0xFF2563EB),
+                inactiveTrackColor = Color(0xFF333A4D)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        )
     }
 }
 

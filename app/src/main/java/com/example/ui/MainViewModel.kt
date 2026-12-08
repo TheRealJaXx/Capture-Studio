@@ -24,11 +24,14 @@ import com.example.net.RemoteAudioPlayer
 import com.example.net.RemoteAudioService
 import com.example.net.RemoteAudioStats
 import com.example.net.ShortcutConfig
+import com.example.player.ColorGradePreset
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
 import com.example.player.UpscaleMode
+import com.example.player.UpscalerAlgorithm
 import com.example.player.VideoEnhancementConfig
+import com.example.player.applyColorGradePreset
 import com.serenegiant.usb.USBMonitor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,6 +126,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_ENHANCE_SHARP = "pref_enhance_sharp"
         private const val KEY_ENHANCE_UPSCALE = "pref_enhance_upscale"
         private const val KEY_ENHANCE_FORCE_43 = "pref_enhance_force_43"
+        private const val KEY_ENHANCE_ALGO = "pref_enhance_algo"
+        private const val KEY_ENHANCE_COMPOSITE = "pref_enhance_composite"
+        private const val KEY_ENHANCE_DEBAND = "pref_enhance_deband"
+        private const val KEY_ENHANCE_PRESET = "pref_enhance_preset"
+        private const val KEY_ENHANCE_BLACK = "pref_enhance_black"
+        private const val KEY_ENHANCE_CONTRAST = "pref_enhance_contrast"
+        private const val KEY_ENHANCE_VIBRANCE = "pref_enhance_vibrance"
+        private const val KEY_ENHANCE_WARMTH = "pref_enhance_warmth"
+        private const val KEY_ENHANCE_SCANLINES = "pref_enhance_scanlines"
     }
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -167,13 +179,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val audioStreamer = AudioStreamer(application)
     private var controlServer: ControlServer? = null
 
-    val audioCaptureEngine = AudioCaptureEngine(
+    val audioCaptureEngine: AudioCaptureEngine = AudioCaptureEngine(
         context = application,
         onDevicesUpdated = { devices, selected ->
             _uiState.update {
                 it.copy(
                     availableAudioDevices = devices,
-                    selectedAudioDevice = selected
+                    selectedAudioDevice = selected,
+                    isAudioMuted = audioCaptureEngine.isMuted()
                 )
             }
             syncFeedStateToRemote()
@@ -272,13 +285,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedEnhanceUpscaleOrdinal = prefs.getInt(KEY_ENHANCE_UPSCALE, UpscaleMode.BICUBIC_2X.ordinal)
         val savedEnhanceUpscale = UpscaleMode.values().getOrElse(savedEnhanceUpscaleOrdinal) { UpscaleMode.BICUBIC_2X }
         val savedEnhanceForce43 = prefs.getBoolean(KEY_ENHANCE_FORCE_43, false)
+        val savedEnhanceAlgoOrdinal = prefs.getInt(KEY_ENHANCE_ALGO, UpscalerAlgorithm.FSR_EASU.ordinal)
+        val savedEnhanceAlgo = UpscalerAlgorithm.values().getOrElse(savedEnhanceAlgoOrdinal) { UpscalerAlgorithm.FSR_EASU }
+        val savedEnhanceComposite = prefs.getFloat(KEY_ENHANCE_COMPOSITE, 0.35f).coerceIn(0f, 1f)
+        val savedEnhanceDeband = prefs.getFloat(KEY_ENHANCE_DEBAND, 0.25f).coerceIn(0f, 1f)
+        val savedEnhancePresetOrdinal = prefs.getInt(KEY_ENHANCE_PRESET, ColorGradePreset.SONY_PVM.ordinal)
+        val savedEnhancePreset = ColorGradePreset.values().getOrElse(savedEnhancePresetOrdinal) { ColorGradePreset.SONY_PVM }
+        val savedEnhanceBlack = prefs.getFloat(KEY_ENHANCE_BLACK, 0.45f).coerceIn(0f, 1f)
+        val savedEnhanceContrast = prefs.getFloat(KEY_ENHANCE_CONTRAST, 1.08f).coerceIn(0.8f, 1.5f)
+        val savedEnhanceVibrance = prefs.getFloat(KEY_ENHANCE_VIBRANCE, 0.25f).coerceIn(0f, 1f)
+        val savedEnhanceWarmth = prefs.getFloat(KEY_ENHANCE_WARMTH, 0.0f).coerceIn(-1f, 1f)
+        val savedEnhanceScanlines = prefs.getFloat(KEY_ENHANCE_SCANLINES, 0.0f).coerceIn(0f, 1f)
         val savedEnhancement = VideoEnhancementConfig(
             enabled = savedEnhanceEnabled,
             noiseReduction = savedEnhanceNoise,
             temporalDenoise = savedEnhanceTemporal,
             sharpening = savedEnhanceSharp,
             upscaleMode = savedEnhanceUpscale,
-            forceAspect43 = savedEnhanceForce43
+            forceAspect43 = savedEnhanceForce43,
+            upscalerAlgorithm = savedEnhanceAlgo,
+            compositeCleanup = savedEnhanceComposite,
+            debanding = savedEnhanceDeband,
+            colorGradePreset = savedEnhancePreset,
+            blackLevelExpand = savedEnhanceBlack,
+            contrast = savedEnhanceContrast,
+            vibrance = savedEnhanceVibrance,
+            warmth = savedEnhanceWarmth,
+            scanlines = savedEnhanceScanlines
         )
 
         mjpegPlayer.setScaleMode(scale)
@@ -781,6 +814,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val devices = usbMonitorManager.getConnectedUvcDevices()
         if (devices.isNotEmpty()) {
             val device = devices.first()
+            audioCaptureEngine.setActiveUvcDeviceName(usbMonitorManager.getDeviceName(device))
             val hasPerm = usbMonitorManager.hasPermission(device)
             val previousAttachedId = _uiState.value.attachedDevice?.deviceId
             coerceCameraLayoutForCaptureCard()
@@ -800,6 +834,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } else {
+            audioCaptureEngine.setActiveUvcDeviceName(null)
             _uiState.update {
                 it.copy(
                     attachedDevice = null,
@@ -819,6 +854,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             return
         }
+        audioCaptureEngine.setActiveUvcDeviceName(usbMonitorManager.getDeviceName(device))
         val hasPerm = usbMonitorManager.hasPermission(device)
         coerceCameraLayoutForCaptureCard()
         _uiState.update {
@@ -841,6 +877,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.attachedDevice?.deviceId == device.deviceId) {
             uvcCaptureEngine.close()
             activeCtrlBlock = null
+            audioCaptureEngine.setActiveUvcDeviceName(null)
             _uiState.update {
                 it.copy(
                     attachedDevice = null,
@@ -854,6 +891,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onUsbDeviceOpened(device: UsbDevice, ctrlBlock: USBMonitor.UsbControlBlock) {
         activeCtrlBlock = ctrlBlock
+        audioCaptureEngine.setActiveUvcDeviceName(usbMonitorManager.getDeviceName(device))
         val wasRemote = _uiState.value.currentScreen == CurrentScreen.REMOTE
         if (!wasRemote) {
             stopRemoteSubsystems()
@@ -885,6 +923,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         uvcCaptureEngine.startStream(selected)
+        audioCaptureEngine.refreshDevices()
+        audioCaptureEngine.ensureRunning()
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(600L)
+            if (feedSubsystemsStarted) {
+                audioCaptureEngine.refreshDevices()
+                audioCaptureEngine.ensureRunning()
+            }
+        }
     }
 
     private fun onUsbDeviceClosed(device: UsbDevice) {
@@ -992,6 +1039,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putFloat(KEY_ENHANCE_SHARP, updated.sharpening)
             .putInt(KEY_ENHANCE_UPSCALE, updated.upscaleMode.ordinal)
             .putBoolean(KEY_ENHANCE_FORCE_43, updated.forceAspect43)
+            .putInt(KEY_ENHANCE_ALGO, updated.upscalerAlgorithm.ordinal)
+            .putFloat(KEY_ENHANCE_COMPOSITE, updated.compositeCleanup)
+            .putFloat(KEY_ENHANCE_DEBAND, updated.debanding)
+            .putInt(KEY_ENHANCE_PRESET, updated.colorGradePreset.ordinal)
+            .putFloat(KEY_ENHANCE_BLACK, updated.blackLevelExpand)
+            .putFloat(KEY_ENHANCE_CONTRAST, updated.contrast)
+            .putFloat(KEY_ENHANCE_VIBRANCE, updated.vibrance)
+            .putFloat(KEY_ENHANCE_WARMTH, updated.warmth)
+            .putFloat(KEY_ENHANCE_SCANLINES, updated.scanlines)
             .apply()
     }
 
@@ -1019,6 +1075,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateVideoEnhancement { it.copy(forceAspect43 = force43) }
     }
 
+    fun setVideoUpscalerAlgorithm(algo: UpscalerAlgorithm) {
+        updateVideoEnhancement { it.copy(upscalerAlgorithm = algo) }
+    }
+
+    fun setVideoCompositeCleanup(amount: Float) {
+        updateVideoEnhancement { it.copy(compositeCleanup = amount.coerceIn(0f, 1f)) }
+    }
+
+    fun setVideoDebanding(amount: Float) {
+        updateVideoEnhancement { it.copy(debanding = amount.coerceIn(0f, 1f)) }
+    }
+
+    fun selectVideoColorGradePreset(preset: ColorGradePreset) {
+        updateVideoEnhancement { applyColorGradePreset(it, preset) }
+    }
+
+    fun setVideoBlackLevelExpand(amount: Float) {
+        updateVideoEnhancement { it.copy(blackLevelExpand = amount.coerceIn(0f, 1f)) }
+    }
+
+    fun setVideoContrast(amount: Float) {
+        updateVideoEnhancement { it.copy(contrast = amount.coerceIn(0.8f, 1.5f)) }
+    }
+
+    fun setVideoVibrance(amount: Float) {
+        updateVideoEnhancement { it.copy(vibrance = amount.coerceIn(0f, 1f)) }
+    }
+
+    fun setVideoWarmth(amount: Float) {
+        updateVideoEnhancement { it.copy(warmth = amount.coerceIn(-1f, 1f)) }
+    }
+
+    fun setVideoScanlines(amount: Float) {
+        updateVideoEnhancement { it.copy(scanlines = amount.coerceIn(0f, 1f)) }
+    }
+
     fun resetVideoEnhancement() {
         updateVideoEnhancement { current ->
             VideoEnhancementConfig(enabled = current.enabled)
@@ -1042,6 +1134,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         syncFeedStateToRemote()
     }
 
+    fun refreshAudioDevices() {
+        val hasAudio = androidx.core.content.ContextCompat.checkSelfPermission(
+            getApplication(),
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        audioCaptureEngine.refreshDevices()
+        audioCaptureEngine.ensureRunning()
+        _uiState.update {
+            it.copy(
+                hasAudioPermission = hasAudio,
+                isAudioMuted = audioCaptureEngine.isMuted()
+            )
+        }
+        syncFeedStateToRemote()
+    }
+
     fun setAudioVolume(volume: Float) {
         audioCaptureEngine.setVolume(volume)
         _uiState.update { it.copy(audioVolume = volume) }
@@ -1051,8 +1159,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleAudioMute() {
         val newMute = !_uiState.value.isAudioMuted
         audioCaptureEngine.setMute(newMute)
+        if (!newMute) {
+            audioCaptureEngine.setCaptureMuted(false)
+        }
         _uiState.update { it.copy(isAudioMuted = newMute) }
         prefs.edit().putBoolean(KEY_AUDIO_MUTED, newMute).apply()
+        syncFeedStateToRemote()
     }
 
     // --- PNG overlay (Feed Player) ---

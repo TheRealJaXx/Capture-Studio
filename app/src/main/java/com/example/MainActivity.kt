@@ -276,8 +276,39 @@ class MainActivity : ComponentActivity() {
                                 onSetVideoForceAspect43 = {
                                     viewModel.setVideoForceAspect43(it)
                                 },
+                                onSelectVideoUpscalerAlgorithm = {
+                                    viewModel.setVideoUpscalerAlgorithm(it)
+                                },
+                                onSetVideoCompositeCleanup = {
+                                    viewModel.setVideoCompositeCleanup(it)
+                                },
+                                onSetVideoDebanding = {
+                                    viewModel.setVideoDebanding(it)
+                                },
+                                onSelectVideoColorGradePreset = {
+                                    viewModel.selectVideoColorGradePreset(it)
+                                },
+                                onSetVideoBlackLevelExpand = {
+                                    viewModel.setVideoBlackLevelExpand(it)
+                                },
+                                onSetVideoContrast = {
+                                    viewModel.setVideoContrast(it)
+                                },
+                                onSetVideoVibrance = {
+                                    viewModel.setVideoVibrance(it)
+                                },
+                                onSetVideoWarmth = {
+                                    viewModel.setVideoWarmth(it)
+                                },
+                                onSetVideoScanlines = {
+                                    viewModel.setVideoScanlines(it)
+                                },
                                 onResetVideoEnhancement = {
                                     viewModel.resetVideoEnhancement()
+                                },
+                                hasAudioPermission = uiState.hasAudioPermission,
+                                onRefreshAudioDevices = {
+                                    viewModel.refreshAudioDevices()
                                 }
                             )
                         }
@@ -354,6 +385,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (com.example.ui.isEulaAccepted(this)) {
+            val cameraGranted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            val audioGranted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            viewModel.setSystemPermissions(cameraGranted, audioGranted)
             viewModel.refreshUsbOnResume()
         }
     }

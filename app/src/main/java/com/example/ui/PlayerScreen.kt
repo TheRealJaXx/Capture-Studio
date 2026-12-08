@@ -102,10 +102,12 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.audio.AudioInputDevice
 import com.example.capture.QualityMode
 import com.example.capture.UvcCaptureEngine
+import com.example.player.ColorGradePreset
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
 import com.example.player.UpscaleMode
+import com.example.player.UpscalerAlgorithm
 import com.example.player.VideoEnhancementConfig
 import kotlinx.coroutines.delay
 
@@ -174,7 +176,19 @@ fun PlayerScreen(
     onSetVideoSharpening: (Float) -> Unit = {},
     onSelectVideoUpscaleMode: (UpscaleMode) -> Unit = {},
     onSetVideoForceAspect43: (Boolean) -> Unit = {},
-    onResetVideoEnhancement: () -> Unit = {}
+    onSelectVideoUpscalerAlgorithm: (UpscalerAlgorithm) -> Unit = {},
+    onSetVideoCompositeCleanup: (Float) -> Unit = {},
+    onSetVideoDebanding: (Float) -> Unit = {},
+    onSelectVideoColorGradePreset: (ColorGradePreset) -> Unit = {},
+    onSetVideoBlackLevelExpand: (Float) -> Unit = {},
+    onSetVideoContrast: (Float) -> Unit = {},
+    onSetVideoVibrance: (Float) -> Unit = {},
+    onSetVideoWarmth: (Float) -> Unit = {},
+    onSetVideoScanlines: (Float) -> Unit = {},
+    onResetVideoEnhancement: () -> Unit = {},
+    hasAudioPermission: Boolean = true,
+    onRequestAudioPermission: () -> Unit = {},
+    onRefreshAudioDevices: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -185,10 +199,23 @@ fun PlayerScreen(
         )
     }
 
+    var localAudioPermission by remember(hasAudioPermission) {
+        mutableStateOf(hasAudioPermission)
+    }
+
     val requestCameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         hasCameraPermission = isGranted
+    }
+
+    val requestAudioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        localAudioPermission = isGranted
+        if (isGranted) {
+            onRefreshAudioDevices()
+        }
     }
 
     var usbPromptDismissed by remember(attachedDeviceName, hasUsbPermission) { mutableStateOf(false) }
@@ -1235,8 +1262,14 @@ fun PlayerScreen(
                             // Audio button
                             ControlBarPill(
                                 icon = Icons.Default.Headphones,
-                                label = if (isAudioMuted) "MUTED" else "${(audioVolume * 100).toInt()}%",
-                                isWarning = isAudioMuted,
+                                label = when {
+                                    !localAudioPermission -> "AUDIO PERM"
+                                    isAudioMuted -> "MUTED"
+                                    !localMonitorEnabled -> "MON OFF"
+                                    else -> "${(audioVolume * 100).toInt()}%"
+                                },
+                                isWarning = isAudioMuted || !localMonitorEnabled,
+                                isAttention = !localAudioPermission,
                                 onClick = {
                                     showAudioSheet = true
                                     userTouchTimestamp = System.currentTimeMillis()
@@ -1325,6 +1358,15 @@ fun PlayerScreen(
                 onSetSharpening = onSetVideoSharpening,
                 onSelectUpscaleMode = onSelectVideoUpscaleMode,
                 onSetForceAspect43 = onSetVideoForceAspect43,
+                onSelectUpscalerAlgorithm = onSelectVideoUpscalerAlgorithm,
+                onSetCompositeCleanup = onSetVideoCompositeCleanup,
+                onSetDebanding = onSetVideoDebanding,
+                onSelectColorGradePreset = onSelectVideoColorGradePreset,
+                onSetBlackLevelExpand = onSetVideoBlackLevelExpand,
+                onSetContrast = onSetVideoContrast,
+                onSetVibrance = onSetVideoVibrance,
+                onSetWarmth = onSetVideoWarmth,
+                onSetScanlines = onSetVideoScanlines,
                 onResetEnhancement = onResetVideoEnhancement
             )
         }
@@ -1337,10 +1379,16 @@ fun PlayerScreen(
                 volume = audioVolume,
                 isMuted = isAudioMuted,
                 localMonitorEnabled = localMonitorEnabled,
+                hasAudioPermission = localAudioPermission,
                 onSelectDevice = onSelectAudioDevice,
                 onVolumeChange = onAudioVolumeChange,
                 onToggleMute = onToggleAudioMute,
                 onToggleLocalMonitor = onToggleLocalMonitor,
+                onRequestAudioPermission = {
+                    requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    onRequestAudioPermission()
+                },
+                onRefreshAudioDevices = onRefreshAudioDevices,
                 onDismiss = {
                     showAudioSheet = false
                     userTouchTimestamp = System.currentTimeMillis()

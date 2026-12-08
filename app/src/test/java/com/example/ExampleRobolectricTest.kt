@@ -509,7 +509,18 @@ class ExampleRobolectricTest {
         assertEquals("Off", defaults.summary())
 
         val active = defaults.copy(enabled = true, forceAspect43 = true)
-        assertEquals("2x · NR 35% · Sharp 40% · 4:3", active.summary())
+        assertEquals("2x FSR EASU · Sony PVM · NR 35% · Sharp 40% · 4:3", active.summary())
+
+        val ps2Vivid = com.example.player.applyColorGradePreset(
+            active.copy(upscalerAlgorithm = com.example.player.UpscalerAlgorithm.LANCZOS2),
+            com.example.player.ColorGradePreset.PS2_VIVID
+        )
+        assertEquals(com.example.player.ColorGradePreset.PS2_VIVID, ps2Vivid.colorGradePreset)
+        assertEquals(com.example.player.UpscalerAlgorithm.LANCZOS2, ps2Vivid.upscalerAlgorithm)
+        assertEquals(0.65f, ps2Vivid.blackLevelExpand, 0.001f)
+        assertEquals(1.15f, ps2Vivid.contrast, 0.001f)
+        assertEquals(0.45f, ps2Vivid.vibrance, 0.001f)
+        assertTrue(ps2Vivid.forceAspect43)
 
         assertEquals(640 to 480, com.example.player.computeUpscaleDimensions(640, 480, 1))
         assertEquals(1280 to 960, com.example.player.computeUpscaleDimensions(640, 480, 2))
@@ -585,5 +596,158 @@ class ExampleRobolectricTest {
         assertEquals(true, aspectLocked)
         assertTrue(resetClicked)
         assertEquals(false, enabledChanged)
+    }
+
+    @Test
+    fun verifyResampleStereo16For44100To48000() {
+        val src = ShortArray(882) { idx ->
+            if (idx % 2 == 0) 10000 else -10000
+        }
+        val dst = ShortArray(960)
+        com.example.audio.resampleStereo16(src, 882, dst, 960)
+
+        assertEquals(10000.toShort(), dst[0])
+        assertEquals((-10000).toShort(), dst[1])
+        assertEquals(10000.toShort(), dst[958])
+        assertEquals((-10000).toShort(), dst[959])
+    }
+
+    @Test
+    fun verifyAudioControlsSheetPermissionAndRefreshControls() {
+        var grantClicked = false
+        var refreshClicked = false
+
+        composeTestRule.setContent {
+            com.example.ui.AudioControlsSheet(
+                devices = emptyList(),
+                selectedDevice = null,
+                volume = 1.0f,
+                isMuted = false,
+                localMonitorEnabled = true,
+                hasAudioPermission = false,
+                onSelectDevice = {},
+                onVolumeChange = {},
+                onToggleMute = {},
+                onToggleLocalMonitor = {},
+                onRequestAudioPermission = { grantClicked = true },
+                onRefreshAudioDevices = { refreshClicked = true },
+                onDismiss = {}
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("audio_permission_banner")).assertExists()
+        composeTestRule.onNode(hasTestTag("grant_audio_permission_button"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("refresh_audio_devices_button"))
+            .performScrollTo()
+            .performClick()
+
+        composeTestRule.waitForIdle()
+        assertTrue(grantClicked)
+        assertTrue(refreshClicked)
+    }
+
+    @Test
+    fun verifyQualitySelectorSheetAnalogueUpscalersAndGraders() {
+        var algoSelected: com.example.player.UpscalerAlgorithm? = null
+        var presetSelected: com.example.player.ColorGradePreset? = null
+
+        composeTestRule.setContent {
+            com.example.ui.QualitySelectorSheet(
+                modes = listOf(QualityMode.DEFAULT_480P_60),
+                currentMode = QualityMode.DEFAULT_480P_60,
+                stats = com.example.player.PlayerStats(),
+                onSelectMode = {},
+                onDismiss = {},
+                videoEnhancement = com.example.player.VideoEnhancementConfig(enabled = true),
+                onSelectUpscalerAlgorithm = { algoSelected = it },
+                onSelectColorGradePreset = { presetSelected = it }
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("enhancement_composite_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_deband_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_black_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_contrast_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_vibrance_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_warmth_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_scanlines_slider")).assertExists()
+
+        composeTestRule.onNode(hasTestTag("enhancement_algo_LANCZOS2"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("enhancement_black_slider"))
+            .performScrollTo()
+        composeTestRule.onNode(hasTestTag("enhancement_preset_PS2_VIVID"))
+            .performScrollTo()
+            .performClick()
+
+        composeTestRule.waitForIdle()
+        assertEquals(com.example.player.UpscalerAlgorithm.LANCZOS2, algoSelected)
+        assertEquals(com.example.player.ColorGradePreset.PS2_VIVID, presetSelected)
+    }
+
+    @Test
+    fun verifyUsbInputTypeHelpersAndHeadsetIsolation() {
+        assertTrue(com.example.audio.isUsbInputType(android.media.AudioDeviceInfo.TYPE_USB_DEVICE))
+        assertTrue(com.example.audio.isUsbInputType(android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY))
+        assertFalse(com.example.audio.isUsbInputType(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC))
+        assertTrue(com.example.audio.isUsbOutputType(android.media.AudioDeviceInfo.TYPE_USB_DEVICE))
+
+        // USB Monitor descriptor filtering must never mistake USB headsets / Audio+HID for capture cards
+        assertTrue(
+            com.example.capture.isLikelyVideoCaptureDescriptor(
+                deviceClass = android.hardware.usb.UsbConstants.USB_CLASS_MISC,
+                interfaceClasses = listOf(
+                    com.example.capture.UsbMonitorManager.USB_CLASS_VIDEO,
+                    android.hardware.usb.UsbConstants.USB_CLASS_AUDIO
+                )
+            )
+        )
+        assertFalse(
+            com.example.capture.isLikelyVideoCaptureDescriptor(
+                deviceClass = android.hardware.usb.UsbConstants.USB_CLASS_PER_INTERFACE,
+                interfaceClasses = listOf(
+                    android.hardware.usb.UsbConstants.USB_CLASS_AUDIO,
+                    android.hardware.usb.UsbConstants.USB_CLASS_HID
+                )
+            )
+        )
+        assertFalse(
+            com.example.capture.isLikelyVideoCaptureDescriptor(
+                deviceClass = android.hardware.usb.UsbConstants.USB_CLASS_AUDIO,
+                interfaceClasses = listOf(android.hardware.usb.UsbConstants.USB_CLASS_AUDIO)
+            )
+        )
+
+        // Audio classification isolates USB headsets from USB capture cards
+        assertEquals(
+            com.example.audio.UsbAudioInputKind.HEADSET_MIC,
+            com.example.audio.classifyUsbAudioInput(
+                deviceType = android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
+                productName = "HyperX Cloud Flight",
+                hasMatchingUsbHeadsetOutput = true,
+                activeUvcProductName = "USB3 Capture HDMI"
+            )
+        )
+        assertEquals(
+            com.example.audio.UsbAudioInputKind.HEADSET_MIC,
+            com.example.audio.classifyUsbAudioInput(
+                deviceType = android.media.AudioDeviceInfo.TYPE_USB_DEVICE,
+                productName = "SteelSeries Arctis Headset",
+                hasMatchingUsbHeadsetOutput = true,
+                activeUvcProductName = "USB3 Capture HDMI"
+            )
+        )
+        assertEquals(
+            com.example.audio.UsbAudioInputKind.CAPTURE_CARD,
+            com.example.audio.classifyUsbAudioInput(
+                deviceType = android.media.AudioDeviceInfo.TYPE_USB_DEVICE,
+                productName = "USB3 Capture HDMI",
+                hasMatchingUsbHeadsetOutput = false,
+                activeUvcProductName = "USB3 Capture HDMI"
+            )
+        )
     }
 }
