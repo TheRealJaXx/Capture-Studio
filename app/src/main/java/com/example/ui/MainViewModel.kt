@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import android.content.Context
 import android.hardware.usb.UsbDevice
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,11 @@ import com.example.audio.AudioInputDevice
 import com.example.capture.QualityMode
 import com.example.capture.UsbMonitorManager
 import com.example.capture.UvcCaptureEngine
+import com.example.deck.DeckActionType
+import com.example.deck.DeckButtonConfig
+import com.example.deck.DeckGridSize
+import com.example.deck.DeckRepository
+import com.example.deck.DeckStore
 import com.example.net.AudioStreamer
 import com.example.net.ButtonActionRegistry
 import com.example.net.ConnectionStatus
@@ -32,6 +38,17 @@ import com.example.player.UpscaleMode
 import com.example.player.UpscalerAlgorithm
 import com.example.player.VideoEnhancementConfig
 import com.example.player.applyColorGradePreset
+import com.example.studio.BackdropConfig
+import com.example.studio.SceneConfig
+import com.example.studio.SceneRepository
+import com.example.studio.StreamConfig
+import com.example.studio.StreamPlatformPreset
+import com.example.studio.StudioCommandActions
+import com.example.studio.StudioOutputEngine
+import com.example.studio.StudioOutputStatus
+import com.example.studio.StudioSceneStore
+import com.example.studio.StudioSourceType
+import com.example.studio.TextOverlayConfig
 import com.serenegiant.usb.USBMonitor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +114,19 @@ data class UiState(
     val remoteCaptureMeter: Protocol.SourceMeter = Protocol.SourceMeter.SILENCE,
     val isRemoteListening: Boolean = false,
     val remoteMonitorVolume: Float = 1.0f,
-    val remoteAudioStats: RemoteAudioStats = RemoteAudioStats()
+    val remoteAudioStats: RemoteAudioStats = RemoteAudioStats(),
+
+    // OBS-style Production Studio State
+    val sceneStore: StudioSceneStore = SceneRepository.defaultStore(),
+    val streamConfig: StreamConfig = StreamConfig(),
+    val outputStatus: StudioOutputStatus = StudioOutputStatus(),
+    val isProgramFullscreen: Boolean = false,
+    val lastRemoteCommandAck: Protocol.CommandAck? = null,
+
+    // Stream Deck Remote Controller State
+    val deckStore: DeckStore = DeckRepository.defaultStore(),
+    val deckEditMode: Boolean = false,
+    val pendingDeckButtonImagePath: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -135,9 +164,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_ENHANCE_VIBRANCE = "pref_enhance_vibrance"
         private const val KEY_ENHANCE_WARMTH = "pref_enhance_warmth"
         private const val KEY_ENHANCE_SCANLINES = "pref_enhance_scanlines"
+        private const val KEY_STREAM_PLATFORM = "pref_stream_platform"
+        private const val KEY_STREAM_URL = "pref_stream_url"
+        private const val KEY_STREAM_KEY = "pref_stream_key"
+        private const val KEY_STREAM_BITRATE = "pref_stream_bitrate"
+        private const val KEY_STREAM_FPS = "pref_stream_fps"
     }
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val sceneRepository = SceneRepository(application)
+    private val deckRepository = DeckRepository.forContext(application)
 
     private val _uiState = MutableStateFlow(
         UiState(
@@ -245,7 +281,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         registerAction(ShortcutConfig.ACTION_ASPECT_RATIO) {
             cycleCameraAspectRatio()
         }
+        registerAction(ShortcutConfig.ACTION_START_REC) {
+            startRecording()
+        }
+        registerAction(ShortcutConfig.ACTION_STOP_REC) {
+            stopRecording()
+        }
+        registerAction(ShortcutConfig.ACTION_START_STREAM) {
+            startStreaming()
+        }
+        registerAction(ShortcutConfig.ACTION_END_STREAM) {
+            stopStreaming()
+        }
     }
+
+    // Studio Recorder + RTMP Live Streamer
+    val studioOutputEngine = StudioOutputEngine(
+        context = application,
+        mjpegPlayer = mjpegPlayer,
+        sceneProvider = { _uiState.value.sceneStore.activeScene },
+        hasUsbCaptureProvider = { _uiState.value.attachedDevice != null && _uiState.value.hasUsbPermission },
+        onStatusChanged = { status ->
+            _uiState.update { it.copy(outputStatus = status) }
+            syncFeedStateToRemote()
+        }
+    )
 
     // Wireless Remote Client & Player
     private var controlClient: ControlClient? = null
@@ -334,11 +394,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else -> CurrentScreen.START
         }
 
+        val loadedStore = sceneRepository.loadStore()
+        val activeScene = loadedStore.activeScene
+
+        val savedPlatformName = prefs.getString(KEY_STREAM_PLATFORM, StreamPlatformPreset.YOUTUBE.name)
+        val savedPlatform = try {
+            StreamPlatformPreset.valueOf(savedPlatformName ?: StreamPlatformPreset.YOUTUBE.name)
+        } catch (_: Throwable) {
+            StreamPlatformPreset.YOUTUBE
+        }
+        val savedStreamConfig = StreamConfig(
+            platform = savedPlatform,
+            serverUrl = prefs.getString(KEY_STREAM_URL, savedPlatform.defaultIngestUrl) ?: savedPlatform.defaultIngestUrl,
+            streamKey = prefs.getString(KEY_STREAM_KEY, "") ?: "",
+            videoBitrateKbps = prefs.getInt(KEY_STREAM_BITRATE, 3500),
+            fps = prefs.getInt(KEY_STREAM_FPS, 30)
+        )
+
+        mjpegPlayer.setScaleMode(activeScene.hdmiScaleMode)
         _uiState.update {
             it.copy(
                 currentScreen = initialScreen,
                 currentQualityMode = initialMode,
-                scaleMode = scale,
+                scaleMode = activeScene.hdmiScaleMode,
                 audioVolume = savedVolume,
                 isAudioMuted = savedMuted,
                 isStatsOverlayVisible = savedStats,
@@ -346,18 +424,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 remoteMonitorVolume = savedRemoteVol,
                 isRemoteListening = savedRemoteListen,
                 connectedFeedIp = prefs.getString(KEY_LAST_FEED_IP, null),
-                overlayUri = prefs.getString("pref_overlay_uri", null),
-                overlayVisible = prefs.getBoolean("pref_overlay_visible", false),
-                overlayCx = prefs.getFloat("pref_overlay_cx", 0.5f),
-                overlayCy = prefs.getFloat("pref_overlay_cy", 0.5f),
-                overlayWidth = prefs.getFloat("pref_overlay_w", 0.3f),
-                cameraLayout = savedCameraLayout,
-                cameraFront = savedCameraFront,
-                cameraPipSize = savedCameraPipSize,
-                cameraAspectRatio = savedCameraAspectRatio,
-                cameraBorder = savedCameraBorder,
+                overlayUri = activeScene.pngOverlayUri ?: prefs.getString("pref_overlay_uri", null),
+                overlayVisible = activeScene.pngOverlayEnabled,
+                overlayCx = activeScene.pngOverlayCx,
+                overlayCy = activeScene.pngOverlayCy,
+                overlayWidth = activeScene.pngOverlayWidth,
+                cameraLayout = activeScene.cameraLayout,
+                cameraFront = activeScene.cameraFront,
+                cameraPipSize = activeScene.cameraPipSize,
+                cameraAspectRatio = activeScene.cameraAspectRatio,
+                cameraBorder = activeScene.cameraBorder,
                 isCameraOnly = false,
-                videoEnhancement = savedEnhancement
+                videoEnhancement = savedEnhancement,
+                sceneStore = loadedStore,
+                streamConfig = savedStreamConfig,
+                deckStore = deckRepository.loadStore()
             )
         }
 
@@ -449,6 +530,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             audioCaptureEngine.start()
             mjpegPlayer.start()
             audioCaptureEngine.audioStreamer = audioStreamer
+            audioCaptureEngine.onProcessedPcmChunk = { samples, count, _ ->
+                studioOutputEngine.offerAudioPcm(samples, count)
+            }
             audioCaptureEngine.onMetersCalculated = { mic, cap ->
                 controlServer?.updateMeters(mic, cap)
             }
@@ -465,9 +549,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopFeedSubsystems() {
         feedSubsystemsStarted = false
         autoRequestedPermissionDeviceId = null
+        studioOutputEngine.release()
         stopControlServer()
         audioStreamer.stop()
         audioCaptureEngine.audioStreamer = null
+        audioCaptureEngine.onProcessedPcmChunk = null
         audioCaptureEngine.onMetersCalculated = null
         audioCaptureEngine.onStatus = null
         uvcCaptureEngine.close()
@@ -485,6 +571,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isCameraOnly = false,
                 overlayVisible = false,
                 cameraLayout = CameraLayout.OFF,
+                isProgramFullscreen = false,
+                outputStatus = StudioOutputStatus(),
                 playerStats = PlayerStats()
             )
         }
@@ -548,6 +636,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     audioStreamer.setStreamingEnabled(false)
                     syncFeedStateToRemote()
                 }
+
+                override fun onCommandReceived(command: Protocol.CommandMessage): Pair<Boolean, String> {
+                    return executeStudioCommand(command)
+                }
             }
         )
 
@@ -570,6 +662,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildCurrentFeedState(): Protocol.FeedState {
+        val current = _uiState.value
+        val activeScene = current.sceneStore.activeScene
+        val out = current.outputStatus
         return Protocol.FeedState(
             captureGain = audioCaptureEngine.getCaptureGain(),
             captureMuted = audioCaptureEngine.isCaptureMuted(),
@@ -578,7 +673,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             micAvailable = audioCaptureEngine.isMicAvailable(),
             localMonitor = audioCaptureEngine.isLocalMonitorEnabled(),
             audioStreaming = audioStreamer.isStreaming(),
-            buttonLabels = buttonActionRegistry.getLabels()
+            buttonLabels = buttonActionRegistry.getLabels(),
+            activeSceneId = activeScene.id,
+            activeSceneName = activeScene.name,
+            scenes = current.sceneStore.scenes.map { Protocol.SceneSummary(it.id, it.name) },
+            hdmiVisible = activeScene.hdmiEnabled,
+            cameraVisible = activeScene.cameraLayout != CameraLayout.OFF,
+            cameraFront = activeScene.cameraFront,
+            overlayVisible = activeScene.pngOverlayEnabled && activeScene.pngOverlayUri != null,
+            logoVisible = activeScene.logoOverlay.enabled && activeScene.logoOverlay.uri != null,
+            textOverlayVisible = activeScene.textOverlay.enabled,
+            backdropVisible = activeScene.backdrop.enabled,
+            isRecording = out.isRecording,
+            recordingDurationSec = out.recordingDurationSec,
+            isStreaming = out.isStreaming,
+            streamStatusText = out.streamStatusText,
+            enhancementEnabled = current.videoEnhancement.enabled,
+            programFullscreen = current.isProgramFullscreen,
+            scaleModeFill = activeScene.hdmiScaleMode == ScaleMode.FILL
         )
     }
 
@@ -678,6 +790,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        viewModelScope.launch {
+            client.lastCommandAck.collect { ack ->
+                _uiState.update { it.copy(lastRemoteCommandAck = ack) }
+            }
+        }
+
         val lastIp = prefs.getString(KEY_LAST_FEED_IP, null)
         val savedToken = prefs.getString(KEY_SAVED_TOKEN, null)
         if (!lastIp.isNullOrEmpty()) {
@@ -729,6 +847,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun remoteSetLocalMonitor(enabled: Boolean) {
         controlClient?.setLocalMonitor(enabled)
+    }
+
+    fun remoteSendCommand(
+        action: String,
+        targetId: String? = null,
+        strArg: String? = null,
+        floatArg: Float? = null,
+        boolArg: Boolean? = null
+    ) {
+        controlClient?.sendCommand(action, targetId, strArg, floatArg, boolArg)
     }
 
     fun acceptEula() {
@@ -1024,8 +1152,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleScaleMode() {
         val newScale = if (_uiState.value.scaleMode == ScaleMode.FIT) ScaleMode.FILL else ScaleMode.FIT
         mjpegPlayer.setScaleMode(newScale)
-        _uiState.update { it.copy(scaleMode = newScale) }
+        val updatedStore = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(hdmiScaleMode = newScale)
+        }
+        _uiState.update { it.copy(scaleMode = newScale, sceneStore = updatedStore) }
         prefs.edit().putString(KEY_SCALE_MODE, newScale.name).apply()
+        syncFeedStateToRemote()
     }
 
     private fun updateVideoEnhancement(transform: (VideoEnhancementConfig) -> VideoEnhancementConfig) {
@@ -1117,6 +1249,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleVideoEnhancementEnabled() {
+        setVideoEnhancementEnabled(!_uiState.value.videoEnhancement.enabled)
+        syncFeedStateToRemote()
+    }
+
     fun toggleStatsOverlay() {
         val newVisibility = !_uiState.value.isStatsOverlayVisible
         _uiState.update { it.copy(isStatsOverlayVisible = newVisibility) }
@@ -1167,16 +1304,356 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         syncFeedStateToRemote()
     }
 
-    // --- PNG overlay (Feed Player) ---
+    // --- PNG overlay & Per-Scene Overlay/Source State ---
+    private fun applyActiveSceneToUi(store: StudioSceneStore) {
+        val active = store.activeScene
+        val coercedCamLayout = if (_uiState.value.attachedDevice != null && active.cameraLayout == CameraLayout.FULL_SCREEN) {
+            CameraLayout.OFF
+        } else {
+            active.cameraLayout
+        }
+        mjpegPlayer.setScaleMode(active.hdmiScaleMode)
+        _uiState.update {
+            it.copy(
+                sceneStore = store,
+                scaleMode = active.hdmiScaleMode,
+                overlayUri = active.pngOverlayUri,
+                overlayVisible = active.pngOverlayEnabled,
+                overlayCx = active.pngOverlayCx,
+                overlayCy = active.pngOverlayCy,
+                overlayWidth = active.pngOverlayWidth,
+                cameraLayout = coercedCamLayout,
+                cameraFront = active.cameraFront,
+                cameraPipSize = active.cameraPipSize,
+                cameraAspectRatio = active.cameraAspectRatio,
+                cameraBorder = active.cameraBorder
+            )
+        }
+        syncFeedStateToRemote()
+    }
+
+    fun selectScene(sceneId: String) {
+        val updated = sceneRepository.selectScene(_uiState.value.sceneStore, sceneId)
+        applyActiveSceneToUi(updated)
+    }
+
+    fun createScene(name: String) {
+        val updated = sceneRepository.createScene(_uiState.value.sceneStore, name)
+        applyActiveSceneToUi(updated)
+    }
+
+    fun renameScene(sceneId: String, newName: String) {
+        val updated = sceneRepository.renameScene(_uiState.value.sceneStore, sceneId, newName)
+        applyActiveSceneToUi(updated)
+    }
+
+    fun duplicateScene(sceneId: String) {
+        val updated = sceneRepository.duplicateScene(_uiState.value.sceneStore, sceneId)
+        applyActiveSceneToUi(updated)
+    }
+
+    fun deleteScene(sceneId: String) {
+        val updated = sceneRepository.deleteScene(_uiState.value.sceneStore, sceneId)
+        applyActiveSceneToUi(updated)
+    }
+
+    fun setActiveSceneHdmiEnabled(enabled: Boolean) {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(hdmiEnabled = enabled)
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun setLogoOverlayImage(uri: String) {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(logoOverlay = it.logoOverlay.copy(uri = uri, enabled = true))
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun toggleLogoOverlay() {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(logoOverlay = it.logoOverlay.copy(enabled = !it.logoOverlay.enabled))
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun saveLogoOverlayTransform(cx: Float, cy: Float, width: Float) {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(logoOverlay = it.logoOverlay.copy(cx = cx, cy = cy, widthFraction = width))
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun clearLogoOverlay() {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(logoOverlay = it.logoOverlay.copy(uri = null, enabled = false))
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun updateActiveTextOverlay(config: TextOverlayConfig) {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(textOverlay = config)
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun updateActiveBackdrop(config: BackdropConfig) {
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(backdrop = config)
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    fun toggleProgramFullscreen() {
+        _uiState.update { it.copy(isProgramFullscreen = !it.isProgramFullscreen) }
+        syncFeedStateToRemote()
+    }
+
+    // --- Recording & RTMP Streaming Controls ---
+    fun startRecording(): Pair<Boolean, String> {
+        val res = studioOutputEngine.startRecording()
+        _toastMessageEvent.tryEmit(res.second)
+        syncFeedStateToRemote()
+        return res
+    }
+
+    fun stopRecording(): Pair<Boolean, String> {
+        val res = studioOutputEngine.stopRecording()
+        _toastMessageEvent.tryEmit(res.second)
+        syncFeedStateToRemote()
+        return res
+    }
+
+    fun toggleRecording(): Pair<Boolean, String> {
+        return if (_uiState.value.outputStatus.isRecording) stopRecording() else startRecording()
+    }
+
+    fun updateStreamPlatform(preset: StreamPlatformPreset) {
+        val cur = _uiState.value.streamConfig
+        val next = cur.copy(
+            platform = preset,
+            serverUrl = if (preset == StreamPlatformPreset.CUSTOM) cur.serverUrl else preset.defaultIngestUrl
+        )
+        saveStreamConfig(next)
+    }
+
+    fun updateStreamServerUrl(url: String) {
+        saveStreamConfig(_uiState.value.streamConfig.copy(serverUrl = url))
+    }
+
+    fun updateStreamKey(key: String) {
+        saveStreamConfig(_uiState.value.streamConfig.copy(streamKey = key))
+    }
+
+    fun updateStreamBitrate(kbps: Int) {
+        saveStreamConfig(_uiState.value.streamConfig.copy(videoBitrateKbps = kbps))
+    }
+
+    fun updateStreamFps(fps: Int) {
+        saveStreamConfig(_uiState.value.streamConfig.copy(fps = fps))
+    }
+
+    private fun saveStreamConfig(cfg: StreamConfig) {
+        _uiState.update { it.copy(streamConfig = cfg) }
+        prefs.edit()
+            .putString(KEY_STREAM_PLATFORM, cfg.platform.name)
+            .putString(KEY_STREAM_URL, cfg.serverUrl)
+            .putString(KEY_STREAM_KEY, cfg.streamKey)
+            .putInt(KEY_STREAM_BITRATE, cfg.videoBitrateKbps)
+            .putInt(KEY_STREAM_FPS, cfg.fps)
+            .apply()
+    }
+
+    fun startStreaming(): Pair<Boolean, String> {
+        val res = studioOutputEngine.startStreaming(_uiState.value.streamConfig)
+        _toastMessageEvent.tryEmit(res.second)
+        syncFeedStateToRemote()
+        return res
+    }
+
+    fun stopStreaming(): Pair<Boolean, String> {
+        val res = studioOutputEngine.stopStreaming()
+        _toastMessageEvent.tryEmit(res.second)
+        syncFeedStateToRemote()
+        return res
+    }
+
+    fun toggleStreaming(): Pair<Boolean, String> {
+        return if (_uiState.value.outputStatus.isStreaming) stopStreaming() else startStreaming()
+    }
+
+    fun executeStudioCommand(command: Protocol.CommandMessage): Pair<Boolean, String> {
+        return when (command.action) {
+            StudioCommandActions.SWITCH_SCENE -> {
+                val targetId = command.targetId ?: return Pair(false, "Missing scene ID")
+                val scene = _uiState.value.sceneStore.scenes.firstOrNull { it.id == targetId }
+                    ?: return Pair(false, "Scene not found")
+                selectScene(targetId)
+                Pair(true, "Scene: ${scene.name}")
+            }
+            StudioCommandActions.TOGGLE_SOURCE, StudioCommandActions.SET_SOURCE_VISIBLE -> {
+                val src = StudioSourceType.fromKey(command.targetId)
+                    ?: return Pair(false, "Unknown source: ${command.targetId}")
+                val active = _uiState.value.sceneStore.activeScene
+                val desired = command.boolArg
+                when (src) {
+                    StudioSourceType.HDMI_CAPTURE -> {
+                        val next = desired ?: !active.hdmiEnabled
+                        setActiveSceneHdmiEnabled(next)
+                        Pair(true, "HDMI ${if (next) "shown" else "hidden"}")
+                    }
+                    StudioSourceType.CAMERA -> {
+                        val nextOn = desired ?: (active.cameraLayout == CameraLayout.OFF)
+                        setCameraLayout(if (nextOn) CameraLayout.PIP_BOTTOM_RIGHT else CameraLayout.OFF)
+                        Pair(true, "Camera ${if (nextOn) "shown" else "hidden"}")
+                    }
+                    StudioSourceType.PNG_OVERLAY -> {
+                        val nextOn = desired ?: !active.pngOverlayEnabled
+                        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+                            it.copy(pngOverlayEnabled = nextOn)
+                        }
+                        applyActiveSceneToUi(updated)
+                        Pair(true, "PNG Overlay ${if (nextOn) "shown" else "hidden"}")
+                    }
+                    StudioSourceType.LOGO_OVERLAY -> {
+                        val nextOn = desired ?: !active.logoOverlay.enabled
+                        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+                            it.copy(logoOverlay = it.logoOverlay.copy(enabled = nextOn))
+                        }
+                        applyActiveSceneToUi(updated)
+                        Pair(true, "Logo ${if (nextOn) "shown" else "hidden"}")
+                    }
+                    StudioSourceType.TEXT_OVERLAY -> {
+                        val nextOn = desired ?: !active.textOverlay.enabled
+                        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+                            it.copy(textOverlay = it.textOverlay.copy(enabled = nextOn))
+                        }
+                        applyActiveSceneToUi(updated)
+                        Pair(true, "Text Overlay ${if (nextOn) "shown" else "hidden"}")
+                    }
+                    StudioSourceType.SCENE_BACKDROP -> {
+                        val nextOn = desired ?: !active.backdrop.enabled
+                        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+                            it.copy(backdrop = it.backdrop.copy(enabled = nextOn))
+                        }
+                        applyActiveSceneToUi(updated)
+                        Pair(true, "Backdrop ${if (nextOn) "shown" else "hidden"}")
+                    }
+                }
+            }
+            StudioCommandActions.TOGGLE_OVERLAY -> {
+                when (command.targetId) {
+                    "logo" -> {
+                        toggleLogoOverlay()
+                        Pair(true, "Toggled Logo Overlay")
+                    }
+                    "text" -> {
+                        val active = _uiState.value.sceneStore.activeScene
+                        updateActiveTextOverlay(active.textOverlay.copy(enabled = !active.textOverlay.enabled))
+                        Pair(true, "Toggled Text Overlay")
+                    }
+                    else -> {
+                        toggleOverlay()
+                        Pair(true, "Toggled PNG Overlay")
+                    }
+                }
+            }
+            StudioCommandActions.MUTE_MIC -> {
+                val targetMuted = command.boolArg ?: !audioCaptureEngine.isMicMuted()
+                feedSetMicMute(targetMuted)
+                Pair(true, if (targetMuted) "Mic muted" else "Mic unmuted")
+            }
+            StudioCommandActions.MUTE_CAPTURE -> {
+                val targetMuted = command.boolArg ?: !audioCaptureEngine.isCaptureMuted()
+                feedSetCaptureMute(targetMuted)
+                Pair(true, if (targetMuted) "Capture muted" else "Capture unmuted")
+            }
+            StudioCommandActions.ADJUST_GAIN -> {
+                val delta = command.floatArg ?: 0.1f
+                if (command.targetId == Protocol.SRC_MIC) {
+                    val next = (audioCaptureEngine.getMicGain() + delta).coerceIn(0f, 1f)
+                    feedSetMicGain(next)
+                    Pair(true, "Mic ${(next * 100).toInt()}%")
+                } else {
+                    val next = (audioCaptureEngine.getCaptureGain() + delta).coerceIn(0f, 1f)
+                    feedSetCaptureGain(next)
+                    Pair(true, "Game ${(next * 100).toInt()}%")
+                }
+            }
+            StudioCommandActions.SET_GAIN -> {
+                val valF = (command.floatArg ?: 1.0f).coerceIn(0f, 1f)
+                if (command.targetId == Protocol.SRC_MIC) {
+                    feedSetMicGain(valF)
+                    Pair(true, "Mic ${(valF * 100).toInt()}%")
+                } else {
+                    feedSetCaptureGain(valF)
+                    Pair(true, "Game ${(valF * 100).toInt()}%")
+                }
+            }
+            StudioCommandActions.TOGGLE_LOCAL_MONITOR -> {
+                val target = command.boolArg ?: !audioCaptureEngine.isLocalMonitorEnabled()
+                feedSetLocalMonitor(target)
+                Pair(true, if (target) "Monitor ON" else "Monitor OFF")
+            }
+            StudioCommandActions.START_REC -> startRecording()
+            StudioCommandActions.STOP_REC -> stopRecording()
+            StudioCommandActions.TOGGLE_REC -> toggleRecording()
+            StudioCommandActions.START_STREAM -> startStreaming()
+            StudioCommandActions.STOP_STREAM -> stopStreaming()
+            StudioCommandActions.TOGGLE_STREAM -> toggleStreaming()
+            StudioCommandActions.TOGGLE_CAMERA -> {
+                cycleCameraLayout()
+                Pair(true, "Camera: ${_uiState.value.cameraLayout.label}")
+            }
+            StudioCommandActions.FLIP_CAMERA -> {
+                flipCamera()
+                Pair(true, if (_uiState.value.cameraFront) "Front Camera" else "Back Camera")
+            }
+            StudioCommandActions.PIP_SIZE -> {
+                cycleCameraPipSize()
+                Pair(true, "PiP: ${_uiState.value.cameraPipSize.label}")
+            }
+            StudioCommandActions.ASPECT_RATIO -> {
+                cycleCameraAspectRatio()
+                Pair(true, "Aspect: ${_uiState.value.cameraAspectRatio.label}")
+            }
+            StudioCommandActions.CAMERA_BORDER -> {
+                toggleCameraBorder()
+                Pair(true, if (_uiState.value.cameraBorder) "Camera Border ON" else "Camera Border OFF")
+            }
+            StudioCommandActions.FIT_FILL -> {
+                toggleScaleMode()
+                Pair(true, "Scale: ${_uiState.value.scaleMode.name}")
+            }
+            StudioCommandActions.TOGGLE_ENHANCEMENT -> {
+                toggleVideoEnhancementEnabled()
+                Pair(true, if (_uiState.value.videoEnhancement.enabled) "SD+ Enhancement ON" else "SD+ Enhancement OFF")
+            }
+            StudioCommandActions.TOGGLE_FULLSCREEN_PROGRAM -> {
+                toggleProgramFullscreen()
+                Pair(true, if (_uiState.value.isProgramFullscreen) "Program Fullscreen" else "Studio UI Visible")
+            }
+            else -> Pair(false, "Unknown command: ${command.action}")
+        }
+    }
+
     fun setOverlayImage(uri: String) {
         prefs.edit().putString("pref_overlay_uri", uri).putBoolean("pref_overlay_visible", true).apply()
-        _uiState.update { it.copy(overlayUri = uri, overlayVisible = true) }
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(pngOverlayUri = uri, pngOverlayEnabled = true)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun toggleOverlay() {
         val visible = !_uiState.value.overlayVisible
         prefs.edit().putBoolean("pref_overlay_visible", visible).apply()
-        _uiState.update { it.copy(overlayVisible = visible) }
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(pngOverlayEnabled = visible)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun saveOverlayTransform(cx: Float, cy: Float, width: Float) {
@@ -1185,12 +1662,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putFloat("pref_overlay_cy", cy)
             .putFloat("pref_overlay_w", width)
             .apply()
-        _uiState.update { it.copy(overlayCx = cx, overlayCy = cy, overlayWidth = width) }
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(pngOverlayCx = cx, pngOverlayCy = cy, pngOverlayWidth = width)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun clearOverlay() {
         prefs.edit().remove("pref_overlay_uri").putBoolean("pref_overlay_visible", false).apply()
-        _uiState.update { it.copy(overlayUri = null, overlayVisible = false) }
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(pngOverlayUri = null, pngOverlayEnabled = false)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun resetOverlayPosition() {
@@ -1207,8 +1690,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             layout
         }
-        _uiState.update { it.copy(cameraLayout = coerced) }
         prefs.edit().putInt(KEY_CAMERA_LAYOUT, coerced.ordinal).apply()
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(cameraLayout = coerced)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun cycleCameraLayout() {
@@ -1221,8 +1707,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun flipCamera() {
         val newFront = !_uiState.value.cameraFront
-        _uiState.update { it.copy(cameraFront = newFront) }
         prefs.edit().putBoolean(KEY_CAMERA_FRONT, newFront).apply()
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(cameraFront = newFront)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun cycleCameraPipSize() {
@@ -1231,8 +1720,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCameraPipSize(size: CameraPipSize) {
-        _uiState.update { it.copy(cameraPipSize = size) }
         prefs.edit().putInt(KEY_CAMERA_PIP_SIZE, size.ordinal).apply()
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(cameraPipSize = size)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun cycleCameraAspectRatio() {
@@ -1241,8 +1733,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCameraAspectRatio(ratio: CameraAspectRatio) {
-        _uiState.update { it.copy(cameraAspectRatio = ratio) }
         prefs.edit().putInt(KEY_CAMERA_ASPECT_RATIO, ratio.ordinal).apply()
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(cameraAspectRatio = ratio)
+        }
+        applyActiveSceneToUi(updated)
     }
 
     fun toggleCameraBorder() {
@@ -1250,8 +1745,182 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCameraBorder(enabled: Boolean) {
-        _uiState.update { it.copy(cameraBorder = enabled) }
         prefs.edit().putBoolean(KEY_CAMERA_BORDER, enabled).apply()
+        val updated = sceneRepository.updateScene(_uiState.value.sceneStore) {
+            it.copy(cameraBorder = enabled)
+        }
+        applyActiveSceneToUi(updated)
+    }
+
+    // --- Stream Deck Remote Controller Customization & Execution ---
+
+    fun toggleDeckEditMode() {
+        _uiState.update { it.copy(deckEditMode = !it.deckEditMode) }
+    }
+
+    fun selectDeckLayout(layoutId: String) {
+        val updated = deckRepository.selectLayout(_uiState.value.deckStore, layoutId)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun createDeckLayout(name: String) {
+        val updated = deckRepository.createLayout(_uiState.value.deckStore, name)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun renameDeckLayout(layoutId: String, newName: String) {
+        val updated = deckRepository.renameLayout(_uiState.value.deckStore, layoutId, newName)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun duplicateDeckLayout(layoutId: String) {
+        val updated = deckRepository.duplicateLayout(_uiState.value.deckStore, layoutId)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun deleteDeckLayout(layoutId: String) {
+        val updated = deckRepository.deleteLayout(_uiState.value.deckStore, layoutId)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun selectDeckPage(pageIndex: Int) {
+        val updated = deckRepository.selectPage(_uiState.value.deckStore, pageIndex)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun addDeckPage(name: String) {
+        val updated = deckRepository.addPage(_uiState.value.deckStore, name)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun deleteDeckPage(pageId: String) {
+        val updated = deckRepository.deletePage(_uiState.value.deckStore, pageId)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun setDeckPageGridSize(pageId: String, gridSize: DeckGridSize) {
+        val updated = deckRepository.setPageGridSize(_uiState.value.deckStore, pageId, gridSize)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun upsertDeckButton(pageId: String, button: DeckButtonConfig) {
+        val updated = deckRepository.upsertButton(_uiState.value.deckStore, pageId, button)
+        _uiState.update {
+            it.copy(
+                deckStore = updated,
+                pendingDeckButtonImagePath = null
+            )
+        }
+    }
+
+    fun removeDeckButton(pageId: String, buttonId: String) {
+        val updated = deckRepository.removeButton(_uiState.value.deckStore, pageId, buttonId)
+        _uiState.update {
+            it.copy(
+                deckStore = updated,
+                pendingDeckButtonImagePath = null
+            )
+        }
+    }
+
+    fun moveOrSwapDeckButton(pageId: String, fromSlot: Int, toSlot: Int) {
+        val updated = deckRepository.moveOrSwapButton(_uiState.value.deckStore, pageId, fromSlot, toSlot)
+        _uiState.update { it.copy(deckStore = updated) }
+    }
+
+    fun importDeckButtonImage(uri: Uri) {
+        val path = deckRepository.importButtonImage(getApplication(), uri)
+        if (path != null) {
+            _uiState.update { it.copy(pendingDeckButtonImagePath = path) }
+        } else {
+            _toastMessageEvent.tryEmit("Failed to import button image")
+        }
+    }
+
+    fun clearPendingDeckButtonImage() {
+        _uiState.update { it.copy(pendingDeckButtonImagePath = null) }
+    }
+
+    fun exportActiveDeckLayoutJson(): String {
+        return deckRepository.exportLayoutJson(_uiState.value.deckStore.activeLayout)
+    }
+
+    fun importDeckLayoutJson(rawJson: String) {
+        deckRepository.importLayoutJson(_uiState.value.deckStore, rawJson)
+            .onSuccess { updated ->
+                _uiState.update { it.copy(deckStore = updated) }
+                _toastMessageEvent.tryEmit("Imported layout: ${updated.activeLayout.name}")
+            }
+            .onFailure { err ->
+                _toastMessageEvent.tryEmit("Import failed: ${err.message ?: "Invalid file"}")
+            }
+    }
+
+    fun executeDeckButton(button: DeckButtonConfig) {
+        val store = _uiState.value.deckStore
+        when (button.actionType) {
+            DeckActionType.NEXT_PAGE -> {
+                val maxIdx = (store.activeLayout.pages.size - 1).coerceAtLeast(0)
+                if (store.safePageIndex < maxIdx) selectDeckPage(store.safePageIndex + 1)
+            }
+            DeckActionType.PREV_PAGE -> {
+                if (store.safePageIndex > 0) selectDeckPage(store.safePageIndex - 1)
+            }
+            DeckActionType.GO_TO_PAGE -> {
+                val targetIdx = button.targetId?.toIntOrNull() ?: 0
+                selectDeckPage(targetIdx)
+            }
+            DeckActionType.SWITCH_SCENE ->
+                remoteSendCommand(StudioCommandActions.SWITCH_SCENE, targetId = button.targetId)
+            DeckActionType.TOGGLE_SOURCE ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_SOURCE, targetId = button.targetId)
+            DeckActionType.TOGGLE_OVERLAY ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_OVERLAY, targetId = button.targetId ?: "png")
+            DeckActionType.MUTE_MIC ->
+                remoteSendCommand(StudioCommandActions.MUTE_MIC)
+            DeckActionType.MUTE_CAPTURE ->
+                remoteSendCommand(StudioCommandActions.MUTE_CAPTURE)
+            DeckActionType.ADJUST_GAIN_UP ->
+                remoteSendCommand(
+                    StudioCommandActions.ADJUST_GAIN,
+                    targetId = button.targetId ?: Protocol.SRC_CAPTURE,
+                    floatArg = button.floatArg ?: 0.10f
+                )
+            DeckActionType.ADJUST_GAIN_DOWN ->
+                remoteSendCommand(
+                    StudioCommandActions.ADJUST_GAIN,
+                    targetId = button.targetId ?: Protocol.SRC_CAPTURE,
+                    floatArg = button.floatArg ?: -0.10f
+                )
+            DeckActionType.TOGGLE_LOCAL_MONITOR ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_LOCAL_MONITOR)
+            DeckActionType.TOGGLE_REC ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_REC)
+            DeckActionType.START_REC ->
+                remoteSendCommand(StudioCommandActions.START_REC)
+            DeckActionType.STOP_REC ->
+                remoteSendCommand(StudioCommandActions.STOP_REC)
+            DeckActionType.TOGGLE_STREAM ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_STREAM)
+            DeckActionType.START_STREAM ->
+                remoteSendCommand(StudioCommandActions.START_STREAM)
+            DeckActionType.STOP_STREAM ->
+                remoteSendCommand(StudioCommandActions.STOP_STREAM)
+            DeckActionType.TOGGLE_CAMERA ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_CAMERA)
+            DeckActionType.FLIP_CAMERA ->
+                remoteSendCommand(StudioCommandActions.FLIP_CAMERA)
+            DeckActionType.PIP_SIZE ->
+                remoteSendCommand(StudioCommandActions.PIP_SIZE)
+            DeckActionType.ASPECT_RATIO ->
+                remoteSendCommand(StudioCommandActions.ASPECT_RATIO)
+            DeckActionType.FIT_FILL ->
+                remoteSendCommand(StudioCommandActions.FIT_FILL)
+            DeckActionType.TOGGLE_ENHANCEMENT ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_ENHANCEMENT)
+            DeckActionType.TOGGLE_FULLSCREEN_PROGRAM ->
+                remoteSendCommand(StudioCommandActions.TOGGLE_FULLSCREEN_PROGRAM)
+        }
     }
 
     override fun onCleared() {

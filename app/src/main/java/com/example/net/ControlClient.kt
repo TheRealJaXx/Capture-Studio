@@ -45,6 +45,7 @@ interface ControlClientListener {
     fun onMetersReceived(mic: Protocol.SourceMeter, capture: Protocol.SourceMeter)
     fun onAuthFailed(reason: String)
     fun onTokenAcquired(token: String)
+    fun onCommandAckReceived(ack: Protocol.CommandAck) {}
 }
 
 /**
@@ -72,6 +73,9 @@ class ControlClient(
 
     private val _latencyMs = MutableStateFlow(0L)
     val latencyMs: StateFlow<Long> = _latencyMs.asStateFlow()
+
+    private val _lastCommandAck = MutableStateFlow<Protocol.CommandAck?>(null)
+    val lastCommandAck: StateFlow<Protocol.CommandAck?> = _lastCommandAck.asStateFlow()
 
     private var targetHost: String? = null
     private var targetPort: Int = Protocol.CONTROL_PORT
@@ -319,6 +323,12 @@ class ControlClient(
                 Protocol.TYPE_PING -> {
                     sendMessage(Protocol.createPongMessage())
                 }
+
+                Protocol.TYPE_CMD_ACK -> {
+                    val ack = Protocol.parseCommandAckMessage(json)
+                    _lastCommandAck.value = ack
+                    listener.onCommandAckReceived(ack)
+                }
             }
         } catch (e: Throwable) {
             Log.w(TAG, "Error handling message: $line: ${e.message}")
@@ -359,6 +369,38 @@ class ControlClient(
 
     fun sendButton(id: Int) {
         sendButton(id.toString())
+    }
+
+    fun sendCommand(
+        action: String,
+        targetId: String? = null,
+        strArg: String? = null,
+        floatArg: Float? = null,
+        boolArg: Boolean? = null
+    ): String {
+        val cmdId = java.util.UUID.randomUUID().toString().take(8)
+        if (_connectionStatus.value != ConnectionStatus.CONNECTED || writer == null) {
+            val failedAck = Protocol.CommandAck(
+                cmdId = cmdId,
+                ok = false,
+                action = action,
+                message = "Not connected to Capture Studio"
+            )
+            _lastCommandAck.value = failedAck
+            listener.onCommandAckReceived(failedAck)
+            return cmdId
+        }
+        sendMessage(
+            Protocol.createCommandMessage(
+                cmdId = cmdId,
+                action = action,
+                targetId = targetId,
+                strArg = strArg,
+                floatArg = floatArg,
+                boolArg = boolArg
+            )
+        )
+        return cmdId
     }
 
     fun startAudioStream() {

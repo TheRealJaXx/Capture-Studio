@@ -62,6 +62,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val pickLogoLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Throwable) {
+            }
+            viewModel.setLogoOverlayImage(uri.toString())
+        }
+    }
+
+    private val pickDeckButtonImageLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importDeckButtonImage(uri)
+        }
+    }
+
+    private val exportDeckLayoutLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val json = viewModel.exportActiveDeckLayoutJson()
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(this, "Exported controller layout JSON", Toast.LENGTH_SHORT).show()
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val importDeckLayoutLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val rawJson = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+                if (!rawJson.isNullOrBlank()) {
+                    viewModel.importDeckLayoutJson(rawJson)
+                }
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Import failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.install(this)
@@ -309,7 +365,38 @@ class MainActivity : ComponentActivity() {
                                 hasAudioPermission = uiState.hasAudioPermission,
                                 onRefreshAudioDevices = {
                                     viewModel.refreshAudioDevices()
-                                }
+                                },
+                                sceneStore = uiState.sceneStore,
+                                onSelectScene = { viewModel.selectScene(it) },
+                                onCreateScene = { viewModel.createScene(it) },
+                                onRenameScene = { id, name -> viewModel.renameScene(id, name) },
+                                onDuplicateScene = { viewModel.duplicateScene(it) },
+                                onDeleteScene = { viewModel.deleteScene(it) },
+                                onToggleHdmiSource = { viewModel.setActiveSceneHdmiEnabled(it) },
+                                onPickLogoOverlay = {
+                                    pickLogoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onToggleLogoOverlay = { viewModel.toggleLogoOverlay() },
+                                onLogoOverlayTransformChanged = { cx, cy, w ->
+                                    viewModel.saveLogoOverlayTransform(cx, cy, w)
+                                },
+                                onClearLogoOverlay = { viewModel.clearLogoOverlay() },
+                                onUpdateTextOverlay = { viewModel.updateActiveTextOverlay(it) },
+                                onUpdateBackdrop = { viewModel.updateActiveBackdrop(it) },
+                                outputStatus = uiState.outputStatus,
+                                streamConfig = uiState.streamConfig,
+                                onToggleRecording = { viewModel.toggleRecording() },
+                                onUpdateStreamPlatform = { viewModel.updateStreamPlatform(it) },
+                                onUpdateStreamServerUrl = { viewModel.updateStreamServerUrl(it) },
+                                onUpdateStreamKey = { viewModel.updateStreamKey(it) },
+                                onUpdateStreamBitrate = { viewModel.updateStreamBitrate(it) },
+                                onUpdateStreamFps = { viewModel.updateStreamFps(it) },
+                                onStartStreaming = { viewModel.startStreaming() },
+                                onStopStreaming = { viewModel.stopStreaming() },
+                                isProgramFullscreen = uiState.isProgramFullscreen,
+                                onToggleProgramFullscreen = { viewModel.toggleProgramFullscreen() }
                             )
                         }
 
@@ -351,6 +438,49 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onNavigateBack = {
                                     viewModel.navigateToStart()
+                                },
+                                deckStore = uiState.deckStore,
+                                deckEditMode = uiState.deckEditMode,
+                                lastCommandAck = uiState.lastRemoteCommandAck,
+                                pendingButtonImagePath = uiState.pendingDeckButtonImagePath,
+                                onToggleDeckEditMode = { viewModel.toggleDeckEditMode() },
+                                onExecuteDeckButton = { viewModel.executeDeckButton(it) },
+                                onSelectDeckPage = { viewModel.selectDeckPage(it) },
+                                onSelectDeckLayout = { viewModel.selectDeckLayout(it) },
+                                onCreateDeckLayout = { viewModel.createDeckLayout(it) },
+                                onRenameDeckLayout = { id, name -> viewModel.renameDeckLayout(id, name) },
+                                onDuplicateDeckLayout = { viewModel.duplicateDeckLayout(it) },
+                                onDeleteDeckLayout = { viewModel.deleteDeckLayout(it) },
+                                onAddDeckPage = { viewModel.addDeckPage(it) },
+                                onDeleteDeckPage = { viewModel.deleteDeckPage(it) },
+                                onSetDeckPageGridSize = { pageId, grid ->
+                                    viewModel.setDeckPageGridSize(pageId, grid)
+                                },
+                                onUpsertDeckButton = { pageId, btn ->
+                                    viewModel.upsertDeckButton(pageId, btn)
+                                },
+                                onRemoveDeckButton = { pageId, btnId ->
+                                    viewModel.removeDeckButton(pageId, btnId)
+                                },
+                                onMoveOrSwapDeckButton = { pageId, from, to ->
+                                    viewModel.moveOrSwapDeckButton(pageId, from, to)
+                                },
+                                onRequestPickButtonImage = {
+                                    pickDeckButtonImageLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onClearPendingButtonImage = { viewModel.clearPendingDeckButtonImage() },
+                                onExportDeckLayout = {
+                                    val safeName = uiState.deckStore.activeLayout.name
+                                        .lowercase()
+                                        .replace(Regex("[^a-z0-9]+"), "_")
+                                        .trim('_')
+                                        .ifEmpty { "deck_layout" }
+                                    exportDeckLayoutLauncher.launch("$safeName.json")
+                                },
+                                onImportDeckLayout = {
+                                    importDeckLayoutLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 }
                             )
                         }

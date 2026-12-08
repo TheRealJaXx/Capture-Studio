@@ -36,6 +36,8 @@ interface ControlServerListener {
     fun onSetLocalMonitor(enabled: Boolean)
     fun onAudioStartRequested(remoteIp: String)
     fun onAudioStopRequested()
+    fun onCommandReceived(command: Protocol.CommandMessage): Pair<Boolean, String> =
+        Pair(false, "Unsupported command: ${command.action}")
 }
 
 /**
@@ -322,6 +324,19 @@ class ControlServer(
                     Protocol.TYPE_AUDIO_STOP -> {
                         if (!isAuthenticated) return
                         listener.onAudioStopRequested()
+                    }
+
+                    Protocol.TYPE_COMMAND -> {
+                        if (!isAuthenticated) return
+                        val cmd = Protocol.parseCommandMessage(json)
+                        val (ok, msg) = try {
+                            listener.onCommandReceived(cmd)
+                        } catch (e: Throwable) {
+                            Pair(false, e.message ?: "Command execution failed")
+                        }
+                        if (cmd.cmdId.isNotEmpty()) {
+                            sendMessage(Protocol.createCommandAckMessage(cmd.cmdId, ok, cmd.action, msg))
+                        }
                     }
                 }
             } catch (e: Throwable) {

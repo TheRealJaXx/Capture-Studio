@@ -48,15 +48,22 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
@@ -109,6 +116,13 @@ import com.example.player.ScaleMode
 import com.example.player.UpscaleMode
 import com.example.player.UpscalerAlgorithm
 import com.example.player.VideoEnhancementConfig
+import com.example.studio.BackdropConfig
+import com.example.studio.SceneRepository
+import com.example.studio.StreamConfig
+import com.example.studio.StreamPlatformPreset
+import com.example.studio.StudioOutputStatus
+import com.example.studio.StudioSceneStore
+import com.example.studio.TextOverlayConfig
 import kotlinx.coroutines.delay
 
 @Composable
@@ -188,7 +202,32 @@ fun PlayerScreen(
     onResetVideoEnhancement: () -> Unit = {},
     hasAudioPermission: Boolean = true,
     onRequestAudioPermission: () -> Unit = {},
-    onRefreshAudioDevices: () -> Unit = {}
+    onRefreshAudioDevices: () -> Unit = {},
+    sceneStore: StudioSceneStore = SceneRepository.defaultStore(),
+    onSelectScene: (String) -> Unit = {},
+    onCreateScene: (String) -> Unit = {},
+    onRenameScene: (String, String) -> Unit = { _, _ -> },
+    onDuplicateScene: (String) -> Unit = {},
+    onDeleteScene: (String) -> Unit = {},
+    onToggleHdmiSource: (Boolean) -> Unit = {},
+    onPickLogoOverlay: () -> Unit = {},
+    onToggleLogoOverlay: () -> Unit = {},
+    onLogoOverlayTransformChanged: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onClearLogoOverlay: () -> Unit = {},
+    onUpdateTextOverlay: (TextOverlayConfig) -> Unit = {},
+    onUpdateBackdrop: (BackdropConfig) -> Unit = {},
+    outputStatus: StudioOutputStatus = StudioOutputStatus(),
+    streamConfig: StreamConfig = StreamConfig(),
+    onToggleRecording: () -> Unit = {},
+    onUpdateStreamPlatform: (StreamPlatformPreset) -> Unit = {},
+    onUpdateStreamServerUrl: (String) -> Unit = {},
+    onUpdateStreamKey: (String) -> Unit = {},
+    onUpdateStreamBitrate: (Int) -> Unit = {},
+    onUpdateStreamFps: (Int) -> Unit = {},
+    onStartStreaming: () -> Unit = {},
+    onStopStreaming: () -> Unit = {},
+    isProgramFullscreen: Boolean = false,
+    onToggleProgramFullscreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -250,6 +289,11 @@ fun PlayerScreen(
     var showCameraSheet by remember { mutableStateOf(false) }
     var showOverlaySheet by remember { mutableStateOf(false) }
     var showUsbSheet by remember { mutableStateOf(false) }
+    var showScenesSheet by remember { mutableStateOf(false) }
+    var showSourcesSheet by remember { mutableStateOf(false) }
+    var showStreamSheet by remember { mutableStateOf(false) }
+
+    val activeScene = sceneStore.activeScene
 
     // Keep screen on and apply immersive fullscreen mode
     DisposableEffect(Unit) {
@@ -278,9 +322,14 @@ fun PlayerScreen(
         showAudioSheet,
         showCameraSheet,
         showOverlaySheet,
-        showUsbSheet
+        showUsbSheet,
+        showScenesSheet,
+        showSourcesSheet,
+        showStreamSheet
     ) {
-        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet && !showOverlaySheet && !showUsbSheet) {
+        if (controlsVisible && !showQualitySheet && !showAudioSheet && !showCameraSheet &&
+            !showOverlaySheet && !showUsbSheet && !showScenesSheet && !showSourcesSheet && !showStreamSheet
+        ) {
             delay(4000L)
             controlsVisible = false
         }
@@ -298,10 +347,18 @@ fun PlayerScreen(
             }
     ) {
         // 1. Primary Full-Screen View:
+        // - If active scene uses a Backdrop and hides HDMI (or backdrop replaces video), render SceneBackdropLayer
         // - If USB capture card is connected AND USB permission is granted: SurfaceView for MjpegPlayer (always primary)
         // - If USB capture card is detected and awaiting permission: dark capture standby view
         // - Otherwise (no capture card, or user explicitly dismissed USB prompt): Main Camera FULL SCREEN
-        if (isUsbCaptureActive) {
+        if (!activeScene.hdmiEnabled && activeScene.backdrop.enabled) {
+            SceneBackdropLayer(
+                backdrop = activeScene.backdrop,
+                isLiveStreaming = outputStatus.isStreaming,
+                isRecording = outputStatus.isRecording,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (isUsbCaptureActive && activeScene.hdmiEnabled) {
             val surfaceModifier = when (cameraLayout) {
                 CameraLayout.SPLIT_CAMERA_TOP -> Modifier
                     .fillMaxWidth()
@@ -602,102 +659,20 @@ fun PlayerScreen(
             onTransformChanged = onOverlayTransformChanged
         )
 
-        // Floating USB Capture Permission Prompt Card when a USB capture device is plugged in without permission
-        if (isUsbAttached && !hasUsbPermission && !usbPromptDismissed) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF141928).copy(alpha = 0.96f)),
-                shape = RoundedCornerShape(20.dp),
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 420.dp)
-                    .testTag("usb_permission_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF78350F)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Usb,
-                            contentDescription = "USB Capture Device",
-                            tint = Color(0xFFFBBF24),
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "USB Capture Device Detected",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        ),
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "$attachedDeviceName is connected. Grant USB permission to show your capture card full screen.",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 12.sp
-                        ),
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = {
-                            onRequestUsbPermission()
-                            userTouchTimestamp = System.currentTimeMillis()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF2563EB),
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("grant_usb_permission_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Usb,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Grant USB Permission",
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            usbPromptDismissed = true
-                            userTouchTimestamp = System.currentTimeMillis()
-                        },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF475569)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFCBD5E1)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("dismiss_usb_prompt_button")
-                    ) {
-                        Text("Later (Keep Using Camera)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
+        // Optional Channel Logo Badge overlay
+        PngOverlay(
+            uri = activeScene.logoOverlay.uri,
+            visible = activeScene.logoOverlay.enabled,
+            centerX = activeScene.logoOverlay.cx,
+            centerY = activeScene.logoOverlay.cy,
+            widthFraction = activeScene.logoOverlay.widthFraction,
+            onTransformChanged = onLogoOverlayTransformChanged
+        )
 
-        // Real-time HUD Performance Stats Overlay
+        // Broadcast Text / Lower-Third Overlay
+        TextLowerThirdOverlay(overlay = activeScene.textOverlay)
+
+        // Real-time HUD Performance Stats Overlay (hidden in clean Program Fullscreen mode)
         StatsOverlay(
             stats = stats,
             resolution = when {
@@ -707,16 +682,58 @@ fun PlayerScreen(
                     "DUAL CAM: ${if (cameraFront) "FRONT+BACK" else "BACK+FRONT"}"
                 else -> "CAMERA: ${if (cameraFront) "FRONT" else "BACK"}"
             },
-            isVisible = isStatsOverlayVisible,
+            isVisible = isStatsOverlayVisible && !isProgramFullscreen,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = 16.dp, end = 16.dp)
         )
 
-        // Top Controls Overlay
+        // Minimal exit-fullscreen pill when user enters clean Fullscreen Program Output mode
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = isProgramFullscreen && controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(16.dp)
+        ) {
+            Surface(
+                color = Color(0xFF0F172A).copy(alpha = 0.85f),
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF60A5FA)),
+                modifier = Modifier
+                    .clickable {
+                        onToggleProgramFullscreen()
+                        userTouchTimestamp = System.currentTimeMillis()
+                    }
+                    .testTag("exit_program_fullscreen_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FullscreenExit,
+                        contentDescription = "Exit Program Fullscreen",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${activeScene.name} • Show Studio",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Top Controls Overlay (hidden during Program Fullscreen mode)
+        AnimatedVisibility(
+            visible = controlsVisible && !isProgramFullscreen,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier.align(Alignment.TopCenter)
@@ -927,6 +944,42 @@ fun PlayerScreen(
                                 )
                             }
                         }
+
+                        if (outputStatus.isStreaming) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFF991B1B),
+                                shape = RoundedCornerShape(20.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF87171)),
+                                modifier = Modifier.testTag("top_live_indicator")
+                            ) {
+                                Text(
+                                    text = "LIVE",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        if (outputStatus.isRecording) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = Color(0xFF78350F),
+                                shape = RoundedCornerShape(20.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFBBF24)),
+                                modifier = Modifier.testTag("top_rec_indicator")
+                            ) {
+                                Text(
+                                    text = String.format("REC %02d:%02d", outputStatus.recordingDurationSec / 60, outputStatus.recordingDurationSec % 60),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Top Action Icons
@@ -1132,14 +1185,32 @@ fun PlayerScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+
+                        // Clean Fullscreen Program Output toggle
+                        IconButton(
+                            onClick = {
+                                onToggleProgramFullscreen()
+                                userTouchTimestamp = System.currentTimeMillis()
+                            },
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                .testTag("toggle_program_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fullscreen,
+                                contentDescription = "Fullscreen Program Output",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Bottom Controls Overlay
+        // Bottom Controls Overlay (OBS-style Scene Strip + Studio Control Dock)
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = controlsVisible && !isProgramFullscreen,
             enter = fadeIn() + slideInVertically { it },
             exit = fadeOut() + slideOutVertically { it },
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -1156,10 +1227,52 @@ fun PlayerScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 16.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Quick Scene Switcher Strip (OBS-inspired)
+                    Surface(
+                        color = Color(0xFF0F172A).copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            sceneStore.scenes.forEach { scene ->
+                                val selected = scene.id == activeScene.id
+                                Surface(
+                                    color = if (selected) Color(0xFF2563EB) else Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (selected) Color(0xFF93C5FD) else Color(0xFF334155)
+                                    ),
+                                    modifier = Modifier
+                                        .clickable {
+                                            onSelectScene(scene.id)
+                                            userTouchTimestamp = System.currentTimeMillis()
+                                        }
+                                        .testTag("scene_strip_${scene.id}")
+                                ) {
+                                    Text(
+                                        text = scene.name,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         color = Color(0xFF1E2232).copy(alpha = 0.95f),
                         shape = RoundedCornerShape(24.dp),
@@ -1173,6 +1286,58 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            // Scenes Manager button
+                            ControlBarPill(
+                                icon = Icons.Default.ViewAgenda,
+                                label = "SCENES",
+                                isActive = showScenesSheet,
+                                onClick = {
+                                    showScenesSheet = true
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_scenes_button"
+                            )
+
+                            // Sources Manager button
+                            ControlBarPill(
+                                icon = Icons.Default.Tv,
+                                label = "SOURCES",
+                                isActive = showSourcesSheet,
+                                onClick = {
+                                    showSourcesSheet = true
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_sources_button"
+                            )
+
+                            // Recording pill with timer
+                            val recMin = outputStatus.recordingDurationSec / 60
+                            val recSec = outputStatus.recordingDurationSec % 60
+                            ControlBarPill(
+                                icon = if (outputStatus.isRecording) Icons.Default.Stop else Icons.Default.RadioButtonChecked,
+                                label = if (outputStatus.isRecording) {
+                                    String.format("REC %02d:%02d", recMin, recSec)
+                                } else "REC",
+                                isWarning = outputStatus.isRecording,
+                                onClick = {
+                                    onToggleRecording()
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_record_button"
+                            )
+
+                            // Live Stream / Platform destination pill
+                            ControlBarPill(
+                                icon = Icons.Default.LiveTv,
+                                label = if (outputStatus.isStreaming) "LIVE" else "STREAM",
+                                isWarning = outputStatus.isStreaming,
+                                onClick = {
+                                    showStreamSheet = true
+                                    userTouchTimestamp = System.currentTimeMillis()
+                                },
+                                tag = "bar_stream_button"
+                            )
+
                             // USB Capture / Grant USB Permission pill
                             ControlBarPill(
                                 icon = Icons.Default.Usb,
@@ -1301,6 +1466,101 @@ fun PlayerScreen(
                                 tag = "bar_stats_toggle"
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Floating USB Capture Permission Prompt Card when a USB capture device is plugged in without permission
+        if (isUsbAttached && !hasUsbPermission && !usbPromptDismissed) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF141928).copy(alpha = 0.96f)),
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFF59E0B)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp)
+                    .testTag("usb_permission_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF78350F)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Usb,
+                            contentDescription = "USB Capture Device",
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "USB Capture Device Detected",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "$attachedDeviceName is connected. Grant USB permission to show your capture card full screen.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            onRequestUsbPermission()
+                            userTouchTimestamp = System.currentTimeMillis()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2563EB),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("grant_usb_permission_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Usb,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Grant USB Permission",
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            usbPromptDismissed = true
+                            userTouchTimestamp = System.currentTimeMillis()
+                        },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF475569)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFCBD5E1)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dismiss_usb_prompt_button")
+                    ) {
+                        Text("Later (Keep Using Camera)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                     }
                 }
             }
@@ -1450,6 +1710,72 @@ fun PlayerScreen(
                 onOpenFullSetupScreen = onOpenUsbSetupScreen,
                 onDismiss = {
                     showUsbSheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                }
+            )
+        }
+
+        // Scenes Manager Sheet (OBS workflow)
+        if (showScenesSheet) {
+            ScenesManagerSheet(
+                scenes = sceneStore.scenes,
+                activeSceneId = sceneStore.activeSceneId,
+                onSelectScene = { id ->
+                    onSelectScene(id)
+                    showScenesSheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                },
+                onCreateScene = onCreateScene,
+                onRenameScene = onRenameScene,
+                onDuplicateScene = onDuplicateScene,
+                onDeleteScene = onDeleteScene,
+                onDismiss = {
+                    showScenesSheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                }
+            )
+        }
+
+        // Sources Manager Sheet for Active Scene
+        if (showSourcesSheet) {
+            SourcesManagerSheet(
+                scene = activeScene,
+                hasUsbAttached = isUsbAttached,
+                onToggleHdmi = onToggleHdmiSource,
+                onToggleCamera = onCycleCameraLayout,
+                onOpenCameraSheet = {
+                    showSourcesSheet = false
+                    showCameraSheet = true
+                },
+                onTogglePngOverlay = onToggleOverlay,
+                onPickPngOverlay = onPickOverlay,
+                onToggleLogoOverlay = onToggleLogoOverlay,
+                onPickLogoOverlay = onPickLogoOverlay,
+                onClearLogoOverlay = onClearLogoOverlay,
+                onUpdateTextOverlay = onUpdateTextOverlay,
+                onUpdateBackdrop = onUpdateBackdrop,
+                onDismiss = {
+                    showSourcesSheet = false
+                    userTouchTimestamp = System.currentTimeMillis()
+                }
+            )
+        }
+
+        // Live Stream Destination Settings Sheet
+        if (showStreamSheet) {
+            StreamSettingsSheet(
+                streamConfig = streamConfig,
+                isStreaming = outputStatus.isStreaming,
+                streamStatusText = outputStatus.streamStatusText,
+                onSelectPlatform = onUpdateStreamPlatform,
+                onUpdateServerUrl = onUpdateStreamServerUrl,
+                onUpdateStreamKey = onUpdateStreamKey,
+                onUpdateBitrate = onUpdateStreamBitrate,
+                onUpdateFps = onUpdateStreamFps,
+                onStartStreaming = onStartStreaming,
+                onStopStreaming = onStopStreaming,
+                onDismiss = {
+                    showStreamSheet = false
                     userTouchTimestamp = System.currentTimeMillis()
                 }
             )

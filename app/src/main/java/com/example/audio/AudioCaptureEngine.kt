@@ -96,6 +96,7 @@ class AudioCaptureEngine(
     // External listener for 20 Hz meters and UDP audio streamer tap
     var onMetersCalculated: ((mic: Protocol.SourceMeter, capture: Protocol.SourceMeter) -> Unit)? = null
     var audioStreamer: AudioStreamer? = null
+    var onProcessedPcmChunk: ((ShortArray, Int, Long) -> Unit)? = null
 
     // Human-readable live status for the Feed HUD (device, route, level, mute flags)
     var onStatus: ((String) -> Unit)? = null
@@ -836,12 +837,16 @@ class AudioCaptureEngine(
                 }
             }
 
-            // UDP stream to the Remote (48kHz stereo 960 shorts)
+            // UDP stream to the Remote + Recording/RTMP AAC tap (48kHz stereo 960 shorts)
             if (streamResampleBuffer == null && shortsRead == 960) {
                 audioStreamer?.sendPcmChunk(pcmBuffer, shortsRead, now)
+                onProcessedPcmChunk?.invoke(pcmBuffer, shortsRead, now)
             } else if (streamResampleBuffer != null && shortsRead >= 4) {
                 resampleStereo16(pcmBuffer, shortsRead, streamResampleBuffer, 960)
                 audioStreamer?.sendPcmChunk(streamResampleBuffer, 960, now)
+                onProcessedPcmChunk?.invoke(streamResampleBuffer, 960, now)
+            } else if (shortsRead > 0) {
+                onProcessedPcmChunk?.invoke(pcmBuffer, shortsRead, now)
             }
 
             // Local monitor on the Feed. Non-blocking, and skipped entirely when off, so the tablet's

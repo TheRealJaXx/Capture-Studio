@@ -25,6 +25,8 @@ object Protocol {
     const val TYPE_AUDIO_START = "audio_start"
     const val TYPE_AUDIO_STOP = "audio_stop"
     const val TYPE_SET_LOCAL_MONITOR = "set_local_monitor"
+    const val TYPE_COMMAND = "cmd"
+    const val TYPE_CMD_ACK = "cmd_ack"
 
     // Sources
     const val SRC_MIC = "mic"
@@ -39,6 +41,27 @@ object Protocol {
         }
     }
 
+    data class SceneSummary(
+        val id: String,
+        val name: String
+    )
+
+    data class CommandMessage(
+        val cmdId: String,
+        val action: String,
+        val targetId: String? = null,
+        val strArg: String? = null,
+        val floatArg: Float? = null,
+        val boolArg: Boolean? = null
+    )
+
+    data class CommandAck(
+        val cmdId: String,
+        val ok: Boolean,
+        val action: String,
+        val message: String = ""
+    )
+
     data class FeedState(
         val captureGain: Float = 1.0f,
         val captureMuted: Boolean = false,
@@ -49,7 +72,25 @@ object Protocol {
         val audioStreaming: Boolean = false,
         val buttonLabels: List<String> = listOf(
             "Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6"
-        )
+        ),
+        // Studio production state (authoritative on Main device, synced to Remote)
+        val activeSceneId: String = "scene_gameplay",
+        val activeSceneName: String = "Gameplay",
+        val scenes: List<SceneSummary> = emptyList(),
+        val hdmiVisible: Boolean = true,
+        val cameraVisible: Boolean = false,
+        val cameraFront: Boolean = false,
+        val overlayVisible: Boolean = false,
+        val logoVisible: Boolean = false,
+        val textOverlayVisible: Boolean = false,
+        val backdropVisible: Boolean = false,
+        val isRecording: Boolean = false,
+        val recordingDurationSec: Long = 0L,
+        val isStreaming: Boolean = false,
+        val streamStatusText: String = "Offline",
+        val enhancementEnabled: Boolean = false,
+        val programFullscreen: Boolean = false,
+        val scaleModeFill: Boolean = false
     )
 
     fun createHelloMessage(pin: String, token: String?): String {
@@ -82,6 +123,30 @@ object Protocol {
             val arr = JSONArray()
             state.buttonLabels.forEach { arr.put(it) }
             put("buttonLabels", arr)
+            put("activeSceneId", state.activeSceneId)
+            put("activeSceneName", state.activeSceneName)
+            val scenesArr = JSONArray()
+            state.scenes.forEach { s ->
+                scenesArr.put(JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                })
+            }
+            put("scenes", scenesArr)
+            put("hdmiVisible", state.hdmiVisible)
+            put("cameraVisible", state.cameraVisible)
+            put("cameraFront", state.cameraFront)
+            put("overlayVisible", state.overlayVisible)
+            put("logoVisible", state.logoVisible)
+            put("textOverlayVisible", state.textOverlayVisible)
+            put("backdropVisible", state.backdropVisible)
+            put("isRecording", state.isRecording)
+            put("recordingDurationSec", state.recordingDurationSec)
+            put("isStreaming", state.isStreaming)
+            put("streamStatusText", state.streamStatusText)
+            put("enhancementEnabled", state.enhancementEnabled)
+            put("programFullscreen", state.programFullscreen)
+            put("scaleModeFill", state.scaleModeFill)
         }.toString()
     }
 
@@ -96,6 +161,19 @@ object Protocol {
             buttonLabels.addAll(listOf("Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6"))
         }
 
+        val scenes = mutableListOf<SceneSummary>()
+        val scenesArr = json.optJSONArray("scenes")
+        if (scenesArr != null) {
+            for (i in 0 until scenesArr.length()) {
+                val obj = scenesArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                val name = obj.optString("name", "")
+                if (id.isNotEmpty() && name.isNotEmpty()) {
+                    scenes.add(SceneSummary(id = id, name = name))
+                }
+            }
+        }
+
         return FeedState(
             captureGain = json.optDouble("captureGain", 1.0).toFloat(),
             captureMuted = json.optBoolean("captureMuted", false),
@@ -104,7 +182,24 @@ object Protocol {
             micAvailable = json.optBoolean("micAvailable", true),
             localMonitor = json.optBoolean("localMonitor", true),
             audioStreaming = json.optBoolean("audioStreaming", false),
-            buttonLabels = buttonLabels
+            buttonLabels = buttonLabels,
+            activeSceneId = json.optString("activeSceneId", "scene_gameplay"),
+            activeSceneName = json.optString("activeSceneName", "Gameplay"),
+            scenes = scenes,
+            hdmiVisible = json.optBoolean("hdmiVisible", true),
+            cameraVisible = json.optBoolean("cameraVisible", false),
+            cameraFront = json.optBoolean("cameraFront", false),
+            overlayVisible = json.optBoolean("overlayVisible", false),
+            logoVisible = json.optBoolean("logoVisible", false),
+            textOverlayVisible = json.optBoolean("textOverlayVisible", false),
+            backdropVisible = json.optBoolean("backdropVisible", false),
+            isRecording = json.optBoolean("isRecording", false),
+            recordingDurationSec = json.optLong("recordingDurationSec", 0L),
+            isStreaming = json.optBoolean("isStreaming", false),
+            streamStatusText = json.optString("streamStatusText", "Offline"),
+            enhancementEnabled = json.optBoolean("enhancementEnabled", false),
+            programFullscreen = json.optBoolean("programFullscreen", false),
+            scaleModeFill = json.optBoolean("scaleModeFill", false)
         )
     }
 
@@ -141,6 +236,60 @@ object Protocol {
         } else SourceMeter.SILENCE
 
         return Pair(mic, cap)
+    }
+
+    fun createCommandMessage(
+        cmdId: String,
+        action: String,
+        targetId: String? = null,
+        strArg: String? = null,
+        floatArg: Float? = null,
+        boolArg: Boolean? = null
+    ): String {
+        return JSONObject().apply {
+            put("t", TYPE_COMMAND)
+            put("cmdId", cmdId)
+            put("action", action)
+            targetId?.let { put("targetId", it) }
+            strArg?.let { put("strArg", it) }
+            floatArg?.let { put("floatArg", it.toDouble()) }
+            boolArg?.let { put("boolArg", it) }
+        }.toString()
+    }
+
+    fun parseCommandMessage(json: JSONObject): CommandMessage {
+        return CommandMessage(
+            cmdId = json.optString("cmdId", ""),
+            action = json.optString("action", ""),
+            targetId = json.optString("targetId", "").takeIf { it.isNotEmpty() },
+            strArg = json.optString("strArg", "").takeIf { it.isNotEmpty() },
+            floatArg = if (json.has("floatArg")) json.optDouble("floatArg").toFloat() else null,
+            boolArg = if (json.has("boolArg")) json.optBoolean("boolArg") else null
+        )
+    }
+
+    fun createCommandAckMessage(
+        cmdId: String,
+        ok: Boolean,
+        action: String,
+        message: String = ""
+    ): String {
+        return JSONObject().apply {
+            put("t", TYPE_CMD_ACK)
+            put("cmdId", cmdId)
+            put("ok", ok)
+            put("action", action)
+            put("message", message)
+        }.toString()
+    }
+
+    fun parseCommandAckMessage(json: JSONObject): CommandAck {
+        return CommandAck(
+            cmdId = json.optString("cmdId", ""),
+            ok = json.optBoolean("ok", false),
+            action = json.optString("action", ""),
+            message = json.optString("message", "")
+        )
     }
 
     fun createSetGainMessage(src: String, value: Float): String {

@@ -94,6 +94,9 @@ class MjpegPlayer(
     @Volatile private var glFallbackFailed = false
 
     private var reusableBitmap: Bitmap? = null
+    private var snapshotBitmap: Bitmap? = null
+    private val snapshotLock = Any()
+    private val frameSnapshotEnabled = AtomicBoolean(false)
     private val bitmapOptions = BitmapFactory.Options().apply {
         inMutable = true
         inSampleSize = 1
@@ -133,6 +136,30 @@ class MjpegPlayer(
     }
 
     fun getVideoEnhancementConfig(): VideoEnhancementConfig = enhancementConfig
+
+    fun setFrameSnapshotEnabled(enabled: Boolean) {
+        frameSnapshotEnabled.set(enabled)
+        if (!enabled) {
+            synchronized(snapshotLock) {
+                snapshotBitmap?.recycle()
+                snapshotBitmap = null
+            }
+        }
+    }
+
+    /**
+     * Copies the latest decoded capture frame into [outBitmap] via Canvas/Rect if available.
+     * Used exclusively by background recording/streaming when active; never blocks live display.
+     */
+    fun copyLatestFrameTo(outCanvas: android.graphics.Canvas, dst: Rect, paint: Paint): Boolean {
+        synchronized(snapshotLock) {
+            val snap = snapshotBitmap ?: return false
+            if (snap.isRecycled) return false
+            srcRect.set(0, 0, snap.width, snap.height)
+            outCanvas.drawBitmap(snap, srcRect, dst, paint)
+            return true
+        }
+    }
 
     fun updateStreamConfig(reqFps: Int, negFps: Int, width: Int, height: Int) {
         requestedFps = reqFps
@@ -428,8 +455,8 @@ class MjpegPlayer(
             glEnhancer = null
         }
 
-        if (!renderedViaGl) {
-            // Original CPU-Bitmap + Hardware-Canvas output path (bypassed enhancement / fallback)
+        if (!renderedViaGl || frameSnapshotEnabled.get()) {
+            // Original CPU-Bitmap + Hardware-Canvas output path (or non-blocking encoder snapshot copy)
             var decoded: Bitmap? = null
             val bmp = reusableBitmap
             if (bmp != null && !bmp.isRecycled && bmp.width == frameWidth && bmp.height == frameHeight &&
@@ -443,7 +470,22 @@ class MjpegPlayer(
                     Log.w(TAG, "copyPixelsFromBuffer failed: ${e.message}")
                 }
             }
-            if (decoded != null && surface != null && surface.isValid) {
+            if (decoded != null && frameSnapshotEnabled.get()) {
+                synchronized(snapshotLock) {
+                    var snap = snapshotBitmap
+                    if (snap == null || snap.isRecycled || snap.width != frameWidth || snap.height != frameHeight) {
+                        snap?.recycle()
+                        snap = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
+                        snapshotBitmap = snap
+                    }
+                    try {
+                        frame.byteBuffer.rewind()
+                        snap.copyPixelsFromBuffer(frame.byteBuffer)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            if (!renderedViaGl && decoded != null && surface != null && surface.isValid) {
                 renderToSurface(decoded, surface)
             }
         }
@@ -512,6 +554,10 @@ class MjpegPlayer(
 
     fun release() {
         stop()
+        synchronized(snapshotLock) {
+            snapshotBitmap?.recycle()
+            snapshotBitmap = null
+        }
         reusableBitmap?.recycle()
         reusableBitmap = null
     }
