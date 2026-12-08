@@ -76,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -104,6 +105,8 @@ import com.example.capture.UvcCaptureEngine
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
+import com.example.player.UpscaleMode
+import com.example.player.VideoEnhancementConfig
 import kotlinx.coroutines.delay
 
 @Composable
@@ -163,7 +166,15 @@ fun PlayerScreen(
     onRequestUsbPermission: () -> Unit = {},
     onScanUsbDevices: () -> Unit = {},
     onOpenUsbSetupScreen: () -> Unit = {},
-    onNavigateToStart: () -> Unit = {}
+    onNavigateToStart: () -> Unit = {},
+    videoEnhancement: VideoEnhancementConfig = VideoEnhancementConfig(),
+    onSetVideoEnhancementEnabled: (Boolean) -> Unit = {},
+    onSetVideoNoiseReduction: (Float) -> Unit = {},
+    onSetVideoTemporalDenoise: (Boolean) -> Unit = {},
+    onSetVideoSharpening: (Float) -> Unit = {},
+    onSelectVideoUpscaleMode: (UpscaleMode) -> Unit = {},
+    onSetVideoForceAspect43: (Boolean) -> Unit = {},
+    onResetVideoEnhancement: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -276,31 +287,33 @@ fun PlayerScreen(
                 else -> Modifier.fillMaxSize()
             }
 
-            AndroidView(
-                factory = { ctx ->
-                    SurfaceView(ctx).apply {
-                        holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(holder: SurfaceHolder) {
-                                mjpegPlayer.onSurfaceCreated(holder)
-                            }
+            key(videoEnhancement.enabled) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    mjpegPlayer.onSurfaceCreated(holder)
+                                }
 
-                            override fun surfaceChanged(
-                                holder: SurfaceHolder,
-                                format: Int,
-                                width: Int,
-                                height: Int
-                            ) {
-                                mjpegPlayer.onSurfaceChanged(holder, width, height)
-                            }
+                                override fun surfaceChanged(
+                                    holder: SurfaceHolder,
+                                    format: Int,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    mjpegPlayer.onSurfaceChanged(holder, width, height)
+                                }
 
-                            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                mjpegPlayer.onSurfaceDestroyed()
-                            }
-                        })
-                    }
-                },
-                modifier = surfaceModifier.testTag("surface_player_view")
-            )
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    mjpegPlayer.onSurfaceDestroyed()
+                                }
+                            })
+                        }
+                    },
+                    modifier = surfaceModifier.testTag("surface_player_view")
+                )
+            }
         } else if (isCaptureCardPrimary) {
             Box(
                 modifier = Modifier
@@ -1154,10 +1167,17 @@ fun PlayerScreen(
                                 tag = "bar_usb_capture_button"
                             )
 
-                            // Quality / Camera Lens button
+                            // Quality / Video Enhancement / Camera Lens button
                             ControlBarPill(
                                 icon = if (isCaptureCardPrimary) Icons.Default.Videocam else Icons.Default.Cameraswitch,
-                                label = if (isCaptureCardPrimary) currentQualityMode.id.uppercase() else if (cameraFront) "FRONT" else "BACK",
+                                label = when {
+                                    isUsbCaptureActive && videoEnhancement.enabled ->
+                                        "${currentQualityMode.id.uppercase()} · SD+"
+                                    isCaptureCardPrimary -> currentQualityMode.id.uppercase()
+                                    cameraFront -> "FRONT"
+                                    else -> "BACK"
+                                },
+                                isActive = isUsbCaptureActive && videoEnhancement.enabled,
                                 onClick = {
                                     when {
                                         isUsbCaptureActive -> showQualitySheet = true
@@ -1285,7 +1305,7 @@ fun PlayerScreen(
             )
         }
 
-        // Quality Sheet
+        // Quality & SD Video Enhancement Sheet
         if (showQualitySheet) {
             QualitySelectorSheet(
                 modes = supportedQualityModes,
@@ -1297,7 +1317,15 @@ fun PlayerScreen(
                 onDismiss = {
                     showQualitySheet = false
                     userTouchTimestamp = System.currentTimeMillis()
-                }
+                },
+                videoEnhancement = videoEnhancement,
+                onSetEnhancementEnabled = onSetVideoEnhancementEnabled,
+                onSetNoiseReduction = onSetVideoNoiseReduction,
+                onSetTemporalDenoise = onSetVideoTemporalDenoise,
+                onSetSharpening = onSetVideoSharpening,
+                onSelectUpscaleMode = onSelectVideoUpscaleMode,
+                onSetForceAspect43 = onSetVideoForceAspect43,
+                onResetEnhancement = onResetVideoEnhancement
             )
         }
 

@@ -25,7 +25,8 @@ data class PlayerStats(
     val decodeTimeMs: Long = 0,
     val frameAgeMs: Long = 0,
     val droppedFrames: Long = 0,
-    val audioStatus: String = ""
+    val audioStatus: String = "",
+    val enhancementSummary: String = ""
 )
 
 enum class ScaleMode {
@@ -68,22 +69,29 @@ class MjpegPlayer(
     // Thread synchronization
     private val lock = ReentrantLock()
     private val frameCondition = lock.newCondition()
+    private val surfaceCleanupCondition = lock.newCondition()
     private val isRunning = AtomicBoolean(false)
     private var decodeThread: Thread? = null
+    @Volatile private var pendingSurfaceCleanup = false
 
     // Surface reference
     private var activeSurfaceHolder: SurfaceHolder? = null
-    private var activeSurface: Surface? = null
-    private var surfaceWidth = 0
-    private var surfaceHeight = 0
+    @Volatile private var activeSurface: Surface? = null
+    @Volatile private var surfaceWidth = 0
+    @Volatile private var surfaceHeight = 0
 
     // Render parameters & reuse
-    private var frameWidth = 1280
-    private var frameHeight = 720
+    @Volatile private var frameWidth = 1280
+    @Volatile private var frameHeight = 720
     private var targetFps = 60
     private var requestedFps = 60
     private var negotiatedFps = 60
-    private var scaleMode = ScaleMode.FIT
+    @Volatile private var scaleMode = ScaleMode.FIT
+    @Volatile private var enhancementConfig = VideoEnhancementConfig()
+
+    // Optional GPU OpenGL ES 2.0 enhancer (owned exclusively by MjpegDecodeThread)
+    private var glEnhancer: GlVideoEnhancer? = null
+    @Volatile private var glFallbackFailed = false
 
     private var reusableBitmap: Bitmap? = null
     private val bitmapOptions = BitmapFactory.Options().apply {
@@ -114,6 +122,17 @@ class MjpegPlayer(
     }
 
     fun getScaleMode(): ScaleMode = scaleMode
+
+    fun setVideoEnhancementConfig(config: VideoEnhancementConfig) {
+        val wasEnabled = enhancementConfig.enabled
+        enhancementConfig = config
+        if (config.enabled && !wasEnabled) {
+            glFallbackFailed = false
+        }
+        updateDestRect()
+    }
+
+    fun getVideoEnhancementConfig(): VideoEnhancementConfig = enhancementConfig
 
     fun updateStreamConfig(reqFps: Int, negFps: Int, width: Int, height: Int) {
         requestedFps = reqFps
@@ -172,6 +191,23 @@ class MjpegPlayer(
     fun onSurfaceDestroyed() {
         activeSurfaceHolder = null
         activeSurface = null
+        if (isRunning.get() && glEnhancer != null) {
+            lock.withLock {
+                pendingSurfaceCleanup = true
+                frameCondition.signalAll()
+                val deadline = System.nanoTime() + 150_000_000L
+                while (pendingSurfaceCleanup && isRunning.get()) {
+                    val remaining = deadline - System.nanoTime()
+                    if (remaining <= 0L) break
+                    try {
+                        surfaceCleanupCondition.awaitNanos(remaining)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+                pendingSurfaceCleanup = false
+            }
+        }
     }
 
     private fun applyFrameRateToSurface() {
@@ -190,36 +226,45 @@ class MjpegPlayer(
     }
 
     private fun updateDestRect() {
-        if (surfaceWidth <= 0 || surfaceHeight <= 0 || frameWidth <= 0 || frameHeight <= 0) return
+        val sw = surfaceWidth
+        val sh = surfaceHeight
+        val fw = frameWidth
+        val fh = frameHeight
+        if (sw <= 0 || sh <= 0 || fw <= 0 || fh <= 0) return
 
-        val viewAspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
-        val frameAspect = frameWidth.toFloat() / frameHeight.toFloat()
+        val viewAspect = sw.toFloat() / sh.toFloat()
+        val cfg = enhancementConfig
+        val frameAspect = if (cfg.enabled && cfg.forceAspect43) {
+            4f / 3f
+        } else {
+            fw.toFloat() / fh.toFloat()
+        }
 
         when (scaleMode) {
             ScaleMode.FIT -> {
                 if (viewAspect > frameAspect) {
                     // Pillarbox (black bars left and right)
-                    val targetW = (surfaceHeight * frameAspect).toInt()
-                    val left = (surfaceWidth - targetW) / 2
-                    dstRect.set(left, 0, left + targetW, surfaceHeight)
+                    val targetW = (sh * frameAspect).toInt()
+                    val left = (sw - targetW) / 2
+                    dstRect.set(left, 0, left + targetW, sh)
                 } else {
                     // Letterbox (black bars top and bottom)
-                    val targetH = (surfaceWidth / frameAspect).toInt()
-                    val top = (surfaceHeight - targetH) / 2
-                    dstRect.set(0, top, surfaceWidth, top + targetH)
+                    val targetH = (sw / frameAspect).toInt()
+                    val top = (sh - targetH) / 2
+                    dstRect.set(0, top, sw, top + targetH)
                 }
             }
             ScaleMode.FILL -> {
                 if (viewAspect > frameAspect) {
                     // Crop top and bottom to fill width
-                    val targetH = (surfaceWidth / frameAspect).toInt()
-                    val top = (surfaceHeight - targetH) / 2
-                    dstRect.set(0, top, surfaceWidth, top + targetH)
+                    val targetH = (sw / frameAspect).toInt()
+                    val top = (sh - targetH) / 2
+                    dstRect.set(0, top, sw, top + targetH)
                 } else {
                     // Crop left and right to fill height
-                    val targetW = (surfaceHeight * frameAspect).toInt()
-                    val left = (surfaceWidth - targetW) / 2
-                    dstRect.set(left, 0, left + targetW, surfaceHeight)
+                    val targetW = (sh * frameAspect).toInt()
+                    val left = (sw - targetW) / 2
+                    dstRect.set(left, 0, left + targetW, sh)
                 }
             }
         }
@@ -289,24 +334,48 @@ class MjpegPlayer(
 
     private fun decodeLoop() {
         lastFpsTimestamp = System.currentTimeMillis()
+        try {
+            while (isRunning.get()) {
+                var frame: FrameBuffer? = null
 
-        while (isRunning.get()) {
-            var frame: FrameBuffer? = null
-
-            lock.withLock {
-                frame = latestFrame.getAndSet(null)
-                if (frame == null && isRunning.get()) {
-                    try {
-                        frameCondition.await()
-                    } catch (_: InterruptedException) {
-                        return
+                if (pendingSurfaceCleanup) {
+                    glEnhancer?.releaseSurface()
+                    lock.withLock {
+                        pendingSurfaceCleanup = false
+                        surfaceCleanupCondition.signalAll()
                     }
+                }
+
+                lock.withLock {
                     frame = latestFrame.getAndSet(null)
+                    if (frame == null && isRunning.get() && !pendingSurfaceCleanup) {
+                        try {
+                            frameCondition.await()
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                        frame = latestFrame.getAndSet(null)
+                    }
+                }
+
+                if (pendingSurfaceCleanup) {
+                    glEnhancer?.releaseSurface()
+                    lock.withLock {
+                        pendingSurfaceCleanup = false
+                        surfaceCleanupCondition.signalAll()
+                    }
+                }
+
+                if (frame != null && isRunning.get()) {
+                    processAndRenderFrame(frame!!)
                 }
             }
-
-            if (frame != null && isRunning.get()) {
-                processAndRenderFrame(frame!!)
+        } finally {
+            glEnhancer?.releaseAll()
+            glEnhancer = null
+            lock.withLock {
+                pendingSurfaceCleanup = false
+                surfaceCleanupCondition.signalAll()
             }
         }
     }
@@ -325,31 +394,63 @@ class MjpegPlayer(
             lastFpsTimestamp = now
         }
 
-        val decodeStart = System.currentTimeMillis()
-        var decoded: Bitmap? = null
+        val cfg = enhancementConfig
+        val surface = activeSurface
+        val sw = surfaceWidth
+        val sh = surfaceHeight
+        updateDestRect()
 
-        // Frame is already decoded RGBX (same byte order as ARGB_8888 Bitmap memory): straight copy
-        val bmp = reusableBitmap
-        if (bmp != null && !bmp.isRecycled && bmp.width == frameWidth && bmp.height == frameHeight &&
+        var renderedViaGl = false
+        val renderStart = System.currentTimeMillis()
+
+        if (cfg.enabled && !glFallbackFailed && surface != null && surface.isValid && sw > 0 && sh > 0 &&
             rawLen == frameWidth * frameHeight * 4 && frame.capacity >= rawLen
         ) {
-            try {
-                frame.byteBuffer.rewind()
-                bmp.copyPixelsFromBuffer(frame.byteBuffer)
-                decoded = bmp
-            } catch (e: Throwable) {
-                Log.w(TAG, "copyPixelsFromBuffer failed: ${e.message}")
+            val enhancer = glEnhancer ?: GlVideoEnhancer().also { glEnhancer = it }
+            renderedViaGl = enhancer.renderFrame(
+                rgbxBuffer = frame.byteBuffer,
+                width = frameWidth,
+                height = frameHeight,
+                surface = surface,
+                surfaceWidth = sw,
+                surfaceHeight = sh,
+                dstRect = dstRect,
+                config = cfg
+            )
+            if (!renderedViaGl) {
+                glFallbackFailed = true
+                glEnhancer?.releaseAll()
+                glEnhancer = null
+            }
+        } else if (!cfg.enabled && glEnhancer != null) {
+            // Free GPU resources promptly when enhancement is disabled
+            glEnhancer?.releaseAll()
+            glEnhancer = null
+        }
+
+        if (!renderedViaGl) {
+            // Original CPU-Bitmap + Hardware-Canvas output path (bypassed enhancement / fallback)
+            var decoded: Bitmap? = null
+            val bmp = reusableBitmap
+            if (bmp != null && !bmp.isRecycled && bmp.width == frameWidth && bmp.height == frameHeight &&
+                rawLen == frameWidth * frameHeight * 4 && frame.capacity >= rawLen
+            ) {
+                try {
+                    frame.byteBuffer.rewind()
+                    bmp.copyPixelsFromBuffer(frame.byteBuffer)
+                    decoded = bmp
+                } catch (e: Throwable) {
+                    Log.w(TAG, "copyPixelsFromBuffer failed: ${e.message}")
+                }
+            }
+            if (decoded != null && surface != null && surface.isValid) {
+                renderToSurface(decoded, surface)
             }
         }
 
-        val decodeEnd = System.currentTimeMillis()
-        lastDecodeDuration = decodeEnd - decodeStart
-        lastFrameAge = decodeEnd - frameTimestamp
-
-        val surface = activeSurface
-        if (decoded != null && surface != null && surface.isValid) {
-            renderToSurface(decoded, surface)
-        }
+        val renderEnd = System.currentTimeMillis()
+        lastDecodeDuration = renderEnd - renderStart
+        lastFrameAge = renderEnd - frameTimestamp
 
         // Push stats update periodically (every 250ms)
         if (now - lastStatsPushTimestamp >= 250) {
@@ -361,7 +462,8 @@ class MjpegPlayer(
                     requestedFps = requestedFps,
                     decodeTimeMs = lastDecodeDuration,
                     frameAgeMs = lastFrameAge,
-                    droppedFrames = droppedFramesCounter.get()
+                    droppedFrames = droppedFramesCounter.get(),
+                    enhancementSummary = if (cfg.enabled && !glFallbackFailed) cfg.summary() else ""
                 )
             )
         }

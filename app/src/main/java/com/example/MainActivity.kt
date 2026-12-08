@@ -256,6 +256,28 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onNavigateToStart = {
                                     viewModel.navigateToStart()
+                                },
+                                videoEnhancement = uiState.videoEnhancement,
+                                onSetVideoEnhancementEnabled = {
+                                    viewModel.setVideoEnhancementEnabled(it)
+                                },
+                                onSetVideoNoiseReduction = {
+                                    viewModel.setVideoNoiseReduction(it)
+                                },
+                                onSetVideoTemporalDenoise = {
+                                    viewModel.setVideoTemporalDenoise(it)
+                                },
+                                onSetVideoSharpening = {
+                                    viewModel.setVideoSharpening(it)
+                                },
+                                onSelectVideoUpscaleMode = {
+                                    viewModel.setVideoUpscaleMode(it)
+                                },
+                                onSetVideoForceAspect43 = {
+                                    viewModel.setVideoForceAspect43(it)
+                                },
+                                onResetVideoEnhancement = {
+                                    viewModel.resetVideoEnhancement()
                                 }
                             )
                         }

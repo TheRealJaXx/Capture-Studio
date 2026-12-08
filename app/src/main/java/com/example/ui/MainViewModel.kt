@@ -27,6 +27,8 @@ import com.example.net.ShortcutConfig
 import com.example.player.MjpegPlayer
 import com.example.player.PlayerStats
 import com.example.player.ScaleMode
+import com.example.player.UpscaleMode
+import com.example.player.VideoEnhancementConfig
 import com.serenegiant.usb.USBMonitor
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +77,7 @@ data class UiState(
     val cameraAspectRatio: CameraAspectRatio = CameraAspectRatio.RATIO_4_3,
     val cameraBorder: Boolean = true,
     val isCameraOnly: Boolean = false,
+    val videoEnhancement: VideoEnhancementConfig = VideoEnhancementConfig(),
 
     // Wireless Feed Server State
     val feedServerIp: String = "127.0.0.1",
@@ -114,6 +117,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_CAMERA_PIP_SIZE = "pref_camera_pip_size"
         private const val KEY_CAMERA_ASPECT_RATIO = "pref_camera_aspect_ratio"
         private const val KEY_CAMERA_BORDER = "pref_camera_border"
+        private const val KEY_ENHANCE_ENABLED = "pref_enhance_enabled"
+        private const val KEY_ENHANCE_NOISE = "pref_enhance_noise"
+        private const val KEY_ENHANCE_TEMPORAL = "pref_enhance_temporal"
+        private const val KEY_ENHANCE_SHARP = "pref_enhance_sharp"
+        private const val KEY_ENHANCE_UPSCALE = "pref_enhance_upscale"
+        private const val KEY_ENHANCE_FORCE_43 = "pref_enhance_force_43"
     }
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -256,8 +265,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savedAspectRatioOrdinal = prefs.getInt(KEY_CAMERA_ASPECT_RATIO, CameraAspectRatio.RATIO_4_3.ordinal)
         val savedCameraAspectRatio = CameraAspectRatio.values().getOrElse(savedAspectRatioOrdinal) { CameraAspectRatio.RATIO_4_3 }
         val savedCameraBorder = prefs.getBoolean(KEY_CAMERA_BORDER, true)
+        val savedEnhanceEnabled = prefs.getBoolean(KEY_ENHANCE_ENABLED, false)
+        val savedEnhanceNoise = prefs.getFloat(KEY_ENHANCE_NOISE, 0.35f).coerceIn(0f, 1f)
+        val savedEnhanceTemporal = prefs.getBoolean(KEY_ENHANCE_TEMPORAL, true)
+        val savedEnhanceSharp = prefs.getFloat(KEY_ENHANCE_SHARP, 0.40f).coerceIn(0f, 1f)
+        val savedEnhanceUpscaleOrdinal = prefs.getInt(KEY_ENHANCE_UPSCALE, UpscaleMode.BICUBIC_2X.ordinal)
+        val savedEnhanceUpscale = UpscaleMode.values().getOrElse(savedEnhanceUpscaleOrdinal) { UpscaleMode.BICUBIC_2X }
+        val savedEnhanceForce43 = prefs.getBoolean(KEY_ENHANCE_FORCE_43, false)
+        val savedEnhancement = VideoEnhancementConfig(
+            enabled = savedEnhanceEnabled,
+            noiseReduction = savedEnhanceNoise,
+            temporalDenoise = savedEnhanceTemporal,
+            sharpening = savedEnhanceSharp,
+            upscaleMode = savedEnhanceUpscale,
+            forceAspect43 = savedEnhanceForce43
+        )
 
         mjpegPlayer.setScaleMode(scale)
+        mjpegPlayer.setVideoEnhancementConfig(savedEnhancement)
         audioCaptureEngine.setVolume(savedVolume)
         audioCaptureEngine.setMute(savedMuted)
 
@@ -298,7 +323,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cameraPipSize = savedCameraPipSize,
                 cameraAspectRatio = savedCameraAspectRatio,
                 cameraBorder = savedCameraBorder,
-                isCameraOnly = false
+                isCameraOnly = false,
+                videoEnhancement = savedEnhancement
             )
         }
 
@@ -953,6 +979,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mjpegPlayer.setScaleMode(newScale)
         _uiState.update { it.copy(scaleMode = newScale) }
         prefs.edit().putString(KEY_SCALE_MODE, newScale.name).apply()
+    }
+
+    private fun updateVideoEnhancement(transform: (VideoEnhancementConfig) -> VideoEnhancementConfig) {
+        val updated = transform(_uiState.value.videoEnhancement)
+        mjpegPlayer.setVideoEnhancementConfig(updated)
+        _uiState.update { it.copy(videoEnhancement = updated) }
+        prefs.edit()
+            .putBoolean(KEY_ENHANCE_ENABLED, updated.enabled)
+            .putFloat(KEY_ENHANCE_NOISE, updated.noiseReduction)
+            .putBoolean(KEY_ENHANCE_TEMPORAL, updated.temporalDenoise)
+            .putFloat(KEY_ENHANCE_SHARP, updated.sharpening)
+            .putInt(KEY_ENHANCE_UPSCALE, updated.upscaleMode.ordinal)
+            .putBoolean(KEY_ENHANCE_FORCE_43, updated.forceAspect43)
+            .apply()
+    }
+
+    fun setVideoEnhancementEnabled(enabled: Boolean) {
+        updateVideoEnhancement { it.copy(enabled = enabled) }
+    }
+
+    fun setVideoNoiseReduction(amount: Float) {
+        updateVideoEnhancement { it.copy(noiseReduction = amount.coerceIn(0f, 1f)) }
+    }
+
+    fun setVideoTemporalDenoise(enabled: Boolean) {
+        updateVideoEnhancement { it.copy(temporalDenoise = enabled) }
+    }
+
+    fun setVideoSharpening(amount: Float) {
+        updateVideoEnhancement { it.copy(sharpening = amount.coerceIn(0f, 1f)) }
+    }
+
+    fun setVideoUpscaleMode(mode: UpscaleMode) {
+        updateVideoEnhancement { it.copy(upscaleMode = mode) }
+    }
+
+    fun setVideoForceAspect43(force43: Boolean) {
+        updateVideoEnhancement { it.copy(forceAspect43 = force43) }
+    }
+
+    fun resetVideoEnhancement() {
+        updateVideoEnhancement { current ->
+            VideoEnhancementConfig(enabled = current.enabled)
+        }
     }
 
     fun toggleStatsOverlay() {

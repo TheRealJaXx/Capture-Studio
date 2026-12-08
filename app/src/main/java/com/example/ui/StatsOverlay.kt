@@ -99,6 +99,13 @@ fun StatsOverlay(
                 value = "${stats.droppedFrames}",
                 warning = stats.droppedFrames > 0
             )
+            if (stats.enhancementSummary.isNotEmpty()) {
+                StatRow(
+                    label = "SD Enhance",
+                    value = stats.enhancementSummary,
+                    highlight = true
+                )
+            }
             if (stats.audioStatus.isNotEmpty()) {
                 Text(
                     text = stats.audioStatus,

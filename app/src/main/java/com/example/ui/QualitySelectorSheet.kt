@@ -13,25 +13,37 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -41,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.capture.QualityMode
 import com.example.player.PlayerStats
+import com.example.player.UpscaleMode
+import com.example.player.VideoEnhancementConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,7 +63,15 @@ fun QualitySelectorSheet(
     currentMode: QualityMode,
     stats: PlayerStats,
     onSelectMode: (QualityMode) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    videoEnhancement: VideoEnhancementConfig = VideoEnhancementConfig(),
+    onSetEnhancementEnabled: (Boolean) -> Unit = {},
+    onSetNoiseReduction: (Float) -> Unit = {},
+    onSetTemporalDenoise: (Boolean) -> Unit = {},
+    onSetSharpening: (Float) -> Unit = {},
+    onSelectUpscaleMode: (UpscaleMode) -> Unit = {},
+    onSetForceAspect43: (Boolean) -> Unit = {},
+    onResetEnhancement: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -62,6 +84,7 @@ fun QualitySelectorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .navigationBarsPadding()
@@ -169,6 +192,380 @@ fun QualitySelectorSheet(
                         }
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+            HorizontalDivider(color = Color(0xFF272B3B))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Video Enhancement Section (SD / PS2 Composite-to-HDMI GPU Filter)
+            VideoEnhancementSection(
+                config = videoEnhancement,
+                onSetEnabled = onSetEnhancementEnabled,
+                onSetNoiseReduction = onSetNoiseReduction,
+                onSetTemporalDenoise = onSetTemporalDenoise,
+                onSetSharpening = onSetSharpening,
+                onSelectUpscaleMode = onSelectUpscaleMode,
+                onSetForceAspect43 = onSetForceAspect43,
+                onReset = onResetEnhancement
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoEnhancementSection(
+    config: VideoEnhancementConfig,
+    onSetEnabled: (Boolean) -> Unit,
+    onSetNoiseReduction: (Float) -> Unit,
+    onSetTemporalDenoise: (Boolean) -> Unit,
+    onSetSharpening: (Float) -> Unit,
+    onSelectUpscaleMode: (UpscaleMode) -> Unit,
+    onSetForceAspect43: (Boolean) -> Unit,
+    onReset: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("video_enhancement_section")
+    ) {
+        // Section Header + Master Toggle
+        Surface(
+            color = Color(0xFF1E2230),
+            shape = RoundedCornerShape(14.dp),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (config.enabled) Color(0xFF2563EB) else Color(0xFF333A4D)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSetEnabled(!config.enabled) }
+                .testTag("enhancement_master_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = "SD Video Enhancement",
+                        tint = if (config.enabled) Color(0xFF60A5FA) else Color(0xFF94A3B8),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "SD Video Enhancement (GPU)",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        )
+                        Text(
+                            text = if (config.enabled) {
+                                "Active • ${config.summary()}"
+                            } else {
+                                "Bypassed • Optimized for PS2 / 480p composite HDMI"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (config.enabled) Color(0xFF93C5FD) else Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
+                }
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = onSetEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Color(0xFF2563EB),
+                        uncheckedThumbColor = Color(0xFF94A3B8),
+                        uncheckedTrackColor = Color(0xFF0F172A)
+                    ),
+                    modifier = Modifier.testTag("enhancement_master_switch")
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (config.enabled) 1f else 0.55f),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Noise Reduction Slider + Temporal sub-toggle
+            Surface(
+                color = Color(0xFF1B1F2C),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3144)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Noise Reduction",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                            Text(
+                                text = if (config.noiseReduction <= 0.005f) {
+                                    "Disabled (0%)"
+                                } else {
+                                    "${(config.noiseReduction * 100).toInt()}% • Reduces analogue grain & colour speckling"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (config.temporalDenoise && config.noiseReduction > 0.005f) {
+                                Color(0xFF1E3A8A)
+                            } else {
+                                Color(0xFF121622)
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (config.temporalDenoise && config.noiseReduction > 0.005f) {
+                                    Color(0xFF60A5FA)
+                                } else {
+                                    Color(0xFF334155)
+                                }
+                            ),
+                            modifier = Modifier
+                                .clickable(enabled = config.enabled) {
+                                    onSetTemporalDenoise(!config.temporalDenoise)
+                                }
+                                .testTag("enhancement_temporal_toggle")
+                        ) {
+                            Text(
+                                text = if (config.temporalDenoise) "Temporal ON" else "Spatial Only",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = config.noiseReduction,
+                        onValueChange = onSetNoiseReduction,
+                        enabled = config.enabled,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFF60A5FA),
+                            activeTrackColor = Color(0xFF2563EB),
+                            inactiveTrackColor = Color(0xFF333A4D)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("enhancement_noise_slider")
+                    )
+                }
+            }
+
+            // Edge Sharpening Slider
+            Surface(
+                color = Color(0xFF1B1F2C),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3144)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Edge Sharpening",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                            Text(
+                                text = if (config.sharpening <= 0.005f) {
+                                    "Disabled (0%)"
+                                } else {
+                                    "${(config.sharpening * 100).toInt()}% • Halo-free contrast-clamped edges"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = config.sharpening,
+                        onValueChange = onSetSharpening,
+                        enabled = config.enabled,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFF60A5FA),
+                            activeTrackColor = Color(0xFF2563EB),
+                            inactiveTrackColor = Color(0xFF333A4D)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("enhancement_sharpen_slider")
+                    )
+                }
+            }
+
+            // GPU Upscaling Selection + 4:3 Lock
+            Surface(
+                color = Color(0xFF1B1F2C),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2B3144)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "GPU UPSCALING",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = Color(0xFF93C5FD),
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (config.forceAspect43) Color(0xFF1E3A8A) else Color(0xFF121622),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (config.forceAspect43) Color(0xFF60A5FA) else Color(0xFF334155)
+                            ),
+                            modifier = Modifier
+                                .clickable(enabled = config.enabled) {
+                                    onSetForceAspect43(!config.forceAspect43)
+                                }
+                                .testTag("enhancement_force_43_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AspectRatio,
+                                    contentDescription = "Lock 4:3 Aspect Ratio",
+                                    tint = if (config.forceAspect43) Color(0xFF93C5FD) else Color(0xFF94A3B8),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (config.forceAspect43) "4:3 Locked" else "Auto Aspect",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        UpscaleMode.values().forEach { mode ->
+                            val selected = config.upscaleMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) Color(0xFF2563EB) else Color(0xFF141824),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selected) Color(0xFF60A5FA) else Color(0xFF333A4D)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(enabled = config.enabled) { onSelectUpscaleMode(mode) }
+                                    .testTag("enhancement_upscale_${mode.name}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = mode.subtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (selected) Color(0xFFBFDBFE) else Color(0xFF94A3B8),
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Reset Enhancement Button
+            OutlinedButton(
+                onClick = onReset,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF475569)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("enhancement_reset_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RestartAlt,
+                    contentDescription = "Reset Enhancement",
+                    tint = Color(0xFFCBD5E1),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Reset Video Enhancement",
+                    color = Color(0xFFE2E8F0),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp
+                )
             }
         }
     }

@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ExampleRobolectricTest {
 
     @Test
@@ -500,5 +500,90 @@ class ExampleRobolectricTest {
                 rms = 22000.0
             )
         )
+    }
+
+    @Test
+    fun verifyVideoEnhancementConfigAndUpscaleMath() {
+        val defaults = com.example.player.VideoEnhancementConfig()
+        assertFalse(defaults.enabled)
+        assertEquals("Off", defaults.summary())
+
+        val active = defaults.copy(enabled = true, forceAspect43 = true)
+        assertEquals("2x · NR 35% · Sharp 40% · 4:3", active.summary())
+
+        assertEquals(640 to 480, com.example.player.computeUpscaleDimensions(640, 480, 1))
+        assertEquals(1280 to 960, com.example.player.computeUpscaleDimensions(640, 480, 2))
+        assertEquals(1920 to 1440, com.example.player.computeUpscaleDimensions(640, 480, 3))
+        assertEquals(2048 to 1152, com.example.player.computeUpscaleDimensions(1280, 720, 3, maxDimension = 2048))
+    }
+
+    @Test
+    fun verifyMjpegPlayerVideoEnhancementConfigUpdate() {
+        val player = com.example.player.MjpegPlayer {}
+        assertFalse(player.getVideoEnhancementConfig().enabled)
+
+        val updated = com.example.player.VideoEnhancementConfig(
+            enabled = true,
+            noiseReduction = 0.5f,
+            temporalDenoise = false,
+            sharpening = 0.6f,
+            upscaleMode = com.example.player.UpscaleMode.BICUBIC_3X,
+            forceAspect43 = true
+        )
+        player.setVideoEnhancementConfig(updated)
+        assertEquals(updated, player.getVideoEnhancementConfig())
+        player.release()
+    }
+
+    @Test
+    fun verifyQualitySelectorSheetVideoEnhancementControls() {
+        var enabledChanged: Boolean? = null
+        var upscaleSelected: com.example.player.UpscaleMode? = null
+        var temporalToggled: Boolean? = null
+        var aspectLocked: Boolean? = null
+        var resetClicked = false
+
+        composeTestRule.setContent {
+            com.example.ui.QualitySelectorSheet(
+                modes = listOf(QualityMode.DEFAULT_480P_60, QualityMode.DEFAULT_720P_60),
+                currentMode = QualityMode.DEFAULT_480P_60,
+                stats = com.example.player.PlayerStats(),
+                onSelectMode = {},
+                onDismiss = {},
+                videoEnhancement = com.example.player.VideoEnhancementConfig(enabled = true),
+                onSetEnhancementEnabled = { enabledChanged = it },
+                onSetTemporalDenoise = { temporalToggled = it },
+                onSelectUpscaleMode = { upscaleSelected = it },
+                onSetForceAspect43 = { aspectLocked = it },
+                onResetEnhancement = { resetClicked = true }
+            )
+        }
+
+        composeTestRule.onNode(hasTestTag("video_enhancement_section")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_noise_slider")).assertExists()
+        composeTestRule.onNode(hasTestTag("enhancement_sharpen_slider")).assertExists()
+
+        composeTestRule.onNode(hasTestTag("enhancement_upscale_BICUBIC_3X"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("enhancement_temporal_toggle"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("enhancement_force_43_chip"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("enhancement_reset_button"))
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNode(hasTestTag("enhancement_master_switch"))
+            .performScrollTo()
+            .performClick()
+
+        composeTestRule.waitForIdle()
+        assertEquals(com.example.player.UpscaleMode.BICUBIC_3X, upscaleSelected)
+        assertEquals(false, temporalToggled)
+        assertEquals(true, aspectLocked)
+        assertTrue(resetClicked)
+        assertEquals(false, enabledChanged)
     }
 }
