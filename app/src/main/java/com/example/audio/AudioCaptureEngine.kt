@@ -2,8 +2,10 @@ package com.example.audio
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.pm.PackageManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -30,7 +32,9 @@ data class AudioInputDevice(
     val isUsb: Boolean,
     val isUsbHeadset: Boolean = false,
     val isBuiltInMic: Boolean,
-    val rawDevice: AudioDeviceInfo
+    val rawDevice: AudioDeviceInfo? = null,
+    val isDirectUsb: Boolean = false,
+    val usbDeviceName: String? = null
 )
 
 /**
@@ -55,6 +59,7 @@ class AudioCaptureEngine(
     companion object {
         private const val TAG = "AudioCaptureEngine"
         private const val SAMPLE_RATE = 48000 // Standard HDMI capture card sample rate
+        internal const val DIRECT_USB_DEVICE_ID = -1001
         internal const val FEEDBACK_PEAK_THRESHOLD = 32400
         internal const val FEEDBACK_RMS_THRESHOLD = 18000.0
         internal const val FEEDBACK_CONSECUTIVE_FRAMES = 40 // ~400 ms sustained howling
@@ -62,6 +67,7 @@ class AudioCaptureEngine(
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
 
     private var audioRecord: AudioRecord? = null
     private var micRecord: AudioRecord? = null
@@ -105,6 +111,9 @@ class AudioCaptureEngine(
     @Volatile private var generation = 0
     @Volatile private var outputRoutingDirty = false
     @Volatile private var activeUvcDeviceName: String? = null
+    @Volatile private var activeCaptureUsbDevice: UsbDevice? = null
+    @Volatile private var activeCaptureUsbDisplayName: String? = null
+    @Volatile private var forceDirectUsbFallback = false
 
     private var selectedDevice: AudioInputDevice? = null
     private var availableDevices: List<AudioInputDevice> = emptyList()
@@ -159,6 +168,25 @@ class AudioCaptureEngine(
         }
     }
 
+    fun setActiveCaptureUsbDevice(device: UsbDevice?, displayName: String?) {
+        val prevId = activeCaptureUsbDevice?.deviceId
+        val nextId = device?.deviceId
+        val normalizedName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+        val changed = prevId != nextId || activeCaptureUsbDisplayName != normalizedName
+        activeCaptureUsbDevice = device
+        activeCaptureUsbDisplayName = normalizedName
+        if (normalizedName != null) {
+            activeUvcDeviceName = normalizedName
+        } else if (device == null) {
+            activeUvcDeviceName = null
+            forceDirectUsbFallback = false
+        }
+        if (changed) {
+            outputRoutingDirty = true
+            refreshDevices()
+        }
+    }
+
     fun start() {
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
         refreshDevices()
@@ -175,15 +203,16 @@ class AudioCaptureEngine(
      * microphone permission was granted, or after leaving and re-entering Feed mode, was never retried.
      */
     fun ensureRunning() {
-        if (!hasRecordPermission()) {
-            onStatus?.invoke("AUDIO: waiting for microphone permission")
-            return
-        }
         if (selectedDevice == null || !selectedDevice!!.isUsb) {
             refreshDevices()
         }
-        if (selectedDevice == null) {
+        val current = selectedDevice
+        if (current == null) {
             onStatus?.invoke("AUDIO: no audio input device found")
+            return
+        }
+        if (!current.isDirectUsb && !hasRecordPermission()) {
+            onStatus?.invoke("AUDIO: waiting for microphone permission")
             return
         }
         val t = audioThread
@@ -217,6 +246,31 @@ class AudioCaptureEngine(
         )
     }
 
+    private fun buildDirectUsbCaptureDeviceIfAvailable(): AudioInputDevice? {
+        if (!UacNativeBridge.isLoaded) return null
+        val dev = activeCaptureUsbDevice ?: return null
+        val mgr = usbManager ?: return null
+        val hasPerm = try {
+            mgr.hasPermission(dev)
+        } catch (_: Throwable) {
+            false
+        }
+        if (!hasPerm) return null
+        if (!UsbUacDescriptorParser.hasAudioStreamingInputInterface(dev)) return null
+        val label = activeCaptureUsbDisplayName ?: activeUvcDeviceName ?: "HDMI Audio"
+        return AudioInputDevice(
+            id = DIRECT_USB_DEVICE_ID,
+            name = "USB Capture: $label (Direct USB)",
+            type = AudioDeviceInfo.TYPE_USB_DEVICE,
+            isUsb = true,
+            isUsbHeadset = false,
+            isBuiltInMic = false,
+            rawDevice = null,
+            isDirectUsb = true,
+            usbDeviceName = dev.deviceName
+        )
+    }
+
     fun refreshDevices() {
         val rawInputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
         val rawOutputs = try {
@@ -224,7 +278,7 @@ class AudioCaptureEngine(
         } catch (_: Throwable) {
             emptyList()
         }
-        val devices = rawInputs.map { dev ->
+        val androidDevices = rawInputs.map { dev ->
             val usbKind = classifyRawInput(dev, rawOutputs)
             val isUsbCapture = usbKind == UsbAudioInputKind.CAPTURE_CARD
             val isUsbHeadset = usbKind == UsbAudioInputKind.HEADSET_MIC
@@ -254,9 +308,17 @@ class AudioCaptureEngine(
                 isUsb = isUsbCapture,
                 isUsbHeadset = isUsbHeadset,
                 isBuiltInMic = isBuiltIn,
-                rawDevice = dev
+                rawDevice = dev,
+                isDirectUsb = false
             )
         }
+
+        val directUsbDevice = buildDirectUsbCaptureDeviceIfAvailable()
+        val devices = mergeAudioInputDevices(
+            androidDevices = androidDevices,
+            directUsbDevice = directUsbDevice,
+            forceDirectUsb = forceDirectUsbFallback
+        )
 
         availableDevices = devices
 
@@ -276,12 +338,18 @@ class AudioCaptureEngine(
         }
     }
 
+    private fun isLikelyCaptureCardOutput(out: AudioDeviceInfo, captureInput: AudioInputDevice): Boolean {
+        if (isSameUsbAudioHardware(out, captureInput.rawDevice)) return true
+        val prod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) out.productName?.toString() else null
+        return isCaptureCardProductName(prod, activeUvcDeviceName)
+    }
+
     private fun hasExternalAudioOutputConnected(): Boolean {
         return try {
             val captureInputs = availableDevices.filter { it.isUsb }
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { out ->
                 isHeadphoneOrExternalOutputType(out.type) &&
-                    captureInputs.none { cap -> isSameUsbAudioHardware(out, cap.rawDevice) }
+                    captureInputs.none { cap -> isLikelyCaptureCardOutput(out, cap) }
             }
         } catch (_: Throwable) {
             false
@@ -379,7 +447,7 @@ class AudioCaptureEngine(
         stopAudioPipeline()
 
         val dev = selectedDevice ?: return
-        if (!hasRecordPermission()) {
+        if (!dev.isDirectUsb && !hasRecordPermission()) {
             onStatus?.invoke("AUDIO: waiting for microphone permission")
             return
         }
@@ -415,7 +483,7 @@ class AudioCaptureEngine(
 
     private fun buildCaptureConfigs(inputDev: AudioInputDevice): List<CaptureConfig> {
         val reportedRates = try {
-            inputDev.rawDevice.sampleRates.filter { it > 0 }.distinct()
+            inputDev.rawDevice?.sampleRates?.filter { it > 0 }?.distinct() ?: emptyList()
         } catch (_: Throwable) {
             emptyList()
         }
@@ -429,7 +497,7 @@ class AudioCaptureEngine(
         }
 
         val reportedChannels = try {
-            inputDev.rawDevice.channelCounts.toList()
+            inputDev.rawDevice?.channelCounts?.toList() ?: emptyList()
         } catch (_: Throwable) {
             emptyList()
         }
@@ -482,7 +550,7 @@ class AudioCaptureEngine(
         val preferredUsbHeadset = outputs.firstOrNull { out ->
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 out.type == AudioDeviceInfo.TYPE_USB_HEADSET &&
-                !(inputDev.isUsb && isSameUsbAudioHardware(out, inputDev.rawDevice))
+                !(inputDev.isUsb && isLikelyCaptureCardOutput(out, inputDev))
         }
         if (preferredUsbHeadset != null) {
             return preferredUsbHeadset
@@ -506,18 +574,14 @@ class AudioCaptureEngine(
         if (usbOutputs.isEmpty()) return null
 
         val otherUsbAudioOut = usbOutputs.firstOrNull { out ->
-            !isSameUsbAudioHardware(out, inputDev.rawDevice) &&
-                !isCaptureCardProductName(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) out.productName?.toString() else null,
-                    activeUvcDeviceName
-                )
+            !isLikelyCaptureCardOutput(out, inputDev)
         }
         if (otherUsbAudioOut != null) {
             return otherUsbAudioOut
         }
 
         val hasCaptureDummyOut = usbOutputs.any { out ->
-            isSameUsbAudioHardware(out, inputDev.rawDevice) || out.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            isLikelyCaptureCardOutput(out, inputDev) || out.type == AudioDeviceInfo.TYPE_USB_DEVICE
         }
         return if (hasCaptureDummyOut) {
             outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
@@ -568,13 +632,27 @@ class AudioCaptureEngine(
     }
 
     /**
-     * Tries several capture configurations for the selected device until one actually delivers data.
+     * Tries several capture configurations for the selected device until one actually delivers data,
+     * and falls back to Direct USB UAC isochronous capture when Android HAL evicts or misroutes
+     * the USB capture card while a USB headset is connected.
      */
     private fun runAudioLoop(inputDev: AudioInputDevice, gen: Int) {
+        if (inputDev.isDirectUsb) {
+            val ok = runDirectUsbAudioLoop(inputDev, gen)
+            if (!ok && alive(gen)) {
+                val msg = "Audio: Direct USB capture failed for ${inputDev.name}"
+                onStatus?.invoke("AUDIO FAILED: ${inputDev.name}")
+                onError(msg)
+            }
+            return
+        }
+
+        val hasDirectFallback = buildDirectUsbCaptureDeviceIfAvailable() != null
         val configs = buildCaptureConfigs(inputDev)
         for ((index, cfg) in configs.withIndex()) {
             if (!alive(gen)) return
-            val allowRouteMismatchFallback = index < configs.size - 1
+            val allowRouteMismatchFallback =
+                (index < configs.size - 1) || (inputDev.isUsb && hasDirectFallback)
             val finishedNormally = runWithConfig(
                 inputDev = inputDev,
                 gen = gen,
@@ -587,10 +665,270 @@ class AudioCaptureEngine(
             )
             if (finishedNormally) return
         }
+
+        if (alive(gen) && inputDev.isUsb) {
+            val directDev = buildDirectUsbCaptureDeviceIfAvailable()
+            if (directDev != null) {
+                Log.w(TAG, "AudioRecord failed or misrouted for ${inputDev.name}; switching to Direct USB UAC capture")
+                forceDirectUsbFallback = true
+                if (runDirectUsbAudioLoop(directDev, gen)) {
+                    return
+                }
+            }
+        }
+
         if (alive(gen)) {
             val msg = "Audio: no working input mode for ${inputDev.name}"
             onStatus?.invoke("AUDIO FAILED: ${inputDev.name} (tried ${configs.size} modes)")
             onError(msg)
+        }
+    }
+
+    private fun runDirectUsbAudioLoop(inputDev: AudioInputDevice, gen: Int): Boolean {
+        if (!UacNativeBridge.isLoaded) return false
+        val usbDev = activeCaptureUsbDevice ?: return false
+        val mgr = usbManager ?: return false
+
+        val connection = try {
+            mgr.openDevice(usbDev)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Direct USB openDevice failed: ${t.message}")
+            null
+        } ?: return false
+
+        var handle = 0L
+        var track: AudioTrack? = null
+        try {
+            val config = UsbUacDescriptorParser.parseBestConfig(connection.rawDescriptors)
+                ?: UsbUacDescriptorParser.fallbackFromUsbDevice(usbDev)
+            if (config == null) {
+                Log.e(TAG, "No 16-bit PCM UAC audio streaming endpoint found on ${usbDev.deviceName}")
+                return false
+            }
+
+            handle = UacNativeBridge.nativeOpenStream(
+                fd = connection.fileDescriptor,
+                interfaceNum = config.interfaceNum,
+                altSetting = config.altSetting,
+                endpointAddr = config.endpointAddress,
+                maxPacketSize = config.maxPacketSize
+            )
+            if (handle == 0L) {
+                Log.e(TAG, "nativeOpenStream failed for if=${config.interfaceNum} alt=${config.altSetting}")
+                return false
+            }
+
+            UsbUacDescriptorParser.trySetSampleRate(connection, config)
+
+            val sampleRate = config.sampleRate
+            val inputMono = config.channels == 1
+            val stereoBlockFrames = (sampleRate / 100).coerceAtLeast(160) // 10 ms
+            val frameShorts = stereoBlockFrames * 2
+            val neededInputBytes = stereoBlockFrames * config.channels * 2
+
+            val minTrackBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minTrackBuf <= 0) {
+                Log.e(TAG, "Invalid AudioTrack minBufferSize for Direct USB (${sampleRate}Hz)")
+                return false
+            }
+            val trackBufferSize = (minTrackBuf * 2).coerceAtLeast(frameShorts * 8)
+
+            track = createMonitorAudioTrack(sampleRate, trackBufferSize, inputDev)
+            audioRecord = null
+            micRecord = null
+            audioTrack = track
+            micAvailable = false
+            outputRoutingDirty = false
+
+            try {
+                track?.play()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Monitor AudioTrack.play failed on Direct USB: ${t.message}")
+                track?.release()
+                track = null
+                audioTrack = null
+            }
+
+            val modeLabel = "${sampleRate}Hz ${if (inputMono) "mono" else "stereo"} Direct USB"
+            Log.i(TAG, "Direct USB UAC capture running: ${inputDev.name}, $modeLabel, if=${config.interfaceNum} alt=${config.altSetting} ep=0x${config.endpointAddress.toString(16)}")
+
+            val readChunk = ByteArray(neededInputBytes)
+            val byteAccum = ByteArray(neededInputBytes * 2)
+            var accumLen = 0
+
+            val pcmBuffer = ShortArray(frameShorts)
+            val playbackBuffer = ShortArray(frameShorts)
+            val streamResampleBuffer = if (sampleRate != SAMPLE_RATE) ShortArray(960) else null
+
+            var meterBlockCount = 0
+            var statusBlockCount = 0
+            var silentBlocks = 0
+
+            while (alive(gen)) {
+                if (outputRoutingDirty) {
+                    outputRoutingDirty = false
+                    val preferredOut = resolvePreferredMonitorOutput(inputDev)
+                    try {
+                        track?.setPreferredDevice(preferredOut)
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                val bytesToRead = (neededInputBytes - accumLen).coerceIn(1, readChunk.size)
+                val n = UacNativeBridge.nativeReadPcm(handle, readChunk, bytesToRead)
+                if (n < 0) {
+                    Log.w(TAG, "nativeReadPcm ended with status $n")
+                    break
+                }
+                if (n == 0) {
+                    continue
+                }
+                System.arraycopy(readChunk, 0, byteAccum, accumLen, n)
+                accumLen += n
+                if (accumLen < neededInputBytes) {
+                    continue
+                }
+
+                // Decode 16-bit LE PCM frames from byteAccum into stereo pcmBuffer
+                if (inputMono) {
+                    for (i in 0 until stereoBlockFrames) {
+                        val b0 = byteAccum[2 * i].toInt() and 0xFF
+                        val b1 = byteAccum[2 * i + 1].toInt()
+                        val s = ((b1 shl 8) or b0).toShort()
+                        pcmBuffer[2 * i] = s
+                        pcmBuffer[2 * i + 1] = s
+                    }
+                } else {
+                    for (i in 0 until frameShorts) {
+                        val b0 = byteAccum[2 * i].toInt() and 0xFF
+                        val b1 = byteAccum[2 * i + 1].toInt()
+                        pcmBuffer[i] = ((b1 shl 8) or b0).toShort()
+                    }
+                }
+
+                val remaining = accumLen - neededInputBytes
+                if (remaining > 0) {
+                    System.arraycopy(byteAccum, neededInputBytes, byteAccum, 0, remaining)
+                }
+                accumLen = remaining
+
+                val now = System.currentTimeMillis()
+                var capPeakShort = 0
+                var capSumSquares = 0.0
+                for (i in 0 until frameShorts) {
+                    val sample = pcmBuffer[i].toInt()
+                    val absS = abs(sample)
+                    if (absS > capPeakShort) capPeakShort = absS
+                    capSumSquares += sample.toDouble() * sample.toDouble()
+                }
+                if (capPeakShort == 0) silentBlocks++ else silentBlocks = 0
+
+                val capPeakDb = if (capPeakShort > 0) {
+                    (20.0 * log10(capPeakShort / 32768.0)).toFloat().coerceIn(-60f, 0f)
+                } else -60f
+                val capRms = sqrt(capSumSquares / frameShorts)
+                val capRmsDb = if (capRms > 0) {
+                    (20.0 * log10(capRms / 32768.0)).toFloat().coerceIn(-60f, 0f)
+                } else -60f
+
+                meterBlockCount++
+                if (meterBlockCount >= 5) {
+                    meterBlockCount = 0
+                    onMetersCalculated?.invoke(
+                        Protocol.SourceMeter(-60f, -60f),
+                        Protocol.SourceMeter(capRmsDb, capPeakDb)
+                    )
+                }
+
+                statusBlockCount++
+                if (statusBlockCount >= 50) {
+                    statusBlockCount = 0
+                    val flags = StringBuilder()
+                    if (silentBlocks >= 300) flags.append(" | NO SIGNAL (digital silence)")
+                    if (isMuted) flags.append(" | MUTED(master)")
+                    if (captureMuted) flags.append(" | MUTED(capture)")
+                    if (!localMonitorEnabled) flags.append(" | local monitor off")
+                    val outRoute = try { track?.routedDevice } catch (_: Throwable) { null }
+                    onStatus?.invoke(
+                        "AUDIO ${inputDev.name} | $modeLabel | in:DirectUSB out:${routeName(outRoute)} | " +
+                            String.format("%.0f dB", capPeakDb) + flags
+                    )
+                }
+
+                val effectiveCaptureGain = if (isMuted || captureMuted) 0f else (captureGain * currentVolume)
+                for (i in 0 until frameShorts) {
+                    if (effectiveCaptureGain <= 0.001f) {
+                        pcmBuffer[i] = 0
+                    } else if (effectiveCaptureGain < 0.99f || effectiveCaptureGain > 1.01f) {
+                        pcmBuffer[i] = (pcmBuffer[i] * effectiveCaptureGain).toInt().coerceIn(-32768, 32767).toShort()
+                    }
+                }
+
+                if (streamResampleBuffer == null && frameShorts == 960) {
+                    audioStreamer?.sendPcmChunk(pcmBuffer, frameShorts, now)
+                    onProcessedPcmChunk?.invoke(pcmBuffer, frameShorts, now)
+                } else if (streamResampleBuffer != null && frameShorts >= 4) {
+                    resampleStereo16(pcmBuffer, frameShorts, streamResampleBuffer, 960)
+                    audioStreamer?.sendPcmChunk(streamResampleBuffer, 960, now)
+                    onProcessedPcmChunk?.invoke(streamResampleBuffer, 960, now)
+                } else {
+                    onProcessedPcmChunk?.invoke(pcmBuffer, frameShorts, now)
+                }
+
+                val currentTrack = track
+                if (currentTrack != null && localMonitorEnabled && !isMuted && !captureMuted && currentVolume > 0.001f) {
+                    System.arraycopy(pcmBuffer, 0, playbackBuffer, 0, frameShorts)
+                    val written = currentTrack.write(playbackBuffer, 0, frameShorts, AudioTrack.WRITE_NON_BLOCKING)
+                    if (written < 0) {
+                        Log.w(TAG, "Direct USB AudioTrack.write failed ($written), recreating monitor track")
+                        try {
+                            currentTrack.stop()
+                            currentTrack.release()
+                        } catch (_: Throwable) {
+                        }
+                        val replacement = createMonitorAudioTrack(sampleRate, trackBufferSize, inputDev)
+                        if (replacement != null) {
+                            try {
+                                replacement.play()
+                                track = replacement
+                                audioTrack = replacement
+                            } catch (_: Throwable) {
+                                replacement.release()
+                                track = null
+                                audioTrack = null
+                            }
+                        } else {
+                            track = null
+                            audioTrack = null
+                        }
+                    }
+                }
+            }
+            return true
+        } catch (t: Throwable) {
+            Log.e(TAG, "Direct USB audio loop exception: ${t.message}")
+            return false
+        } finally {
+            if (handle != 0L) {
+                try {
+                    UacNativeBridge.nativeCloseStream(handle)
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                connection.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                track?.stop()
+                track?.release()
+            } catch (_: Throwable) {
+            }
+            audioTrack = null
         }
     }
 
@@ -735,7 +1073,15 @@ class AudioCaptureEngine(
             if (enforceUsbRoute && (inputDev.isUsb || inputDev.isUsbHeadset) && routeCheckCount < 5) {
                 routeCheckCount++
                 val actualRoute = try { record.routedDevice } catch (_: Throwable) { null }
-                if (actualRoute != null && actualRoute.id != inputDev.id && !isUsbInputType(actualRoute.type)) {
+                val misrouted = if (actualRoute == null) {
+                    false
+                } else if (inputDev.isUsb) {
+                    // A USB capture card must never silently accept routing to a USB headset mic or built-in mic
+                    actualRoute.id != inputDev.id && !isSameUsbAudioHardware(actualRoute, inputDev.rawDevice)
+                } else {
+                    actualRoute.id != inputDev.id && !isUsbInputType(actualRoute.type)
+                }
+                if (misrouted) {
                     Log.w(TAG, "AudioRecord routed to ${routeName(actualRoute)} instead of ${inputDev.name} ($modeLabel, source=$source); trying fallback mode")
                     failed = true
                     break
@@ -987,23 +1333,52 @@ internal fun isUsbOutputType(deviceType: Int): Boolean {
         (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && deviceType == AudioDeviceInfo.TYPE_USB_HEADSET)
 }
 
-internal fun isSameUsbAudioHardware(output: AudioDeviceInfo, captureInput: AudioDeviceInfo): Boolean {
-    if (!isUsbOutputType(output.type)) return false
+internal fun mergeAudioInputDevices(
+    androidDevices: List<AudioInputDevice>,
+    directUsbDevice: AudioInputDevice?,
+    forceDirectUsb: Boolean = false
+): List<AudioInputDevice> {
+    if (directUsbDevice == null) return androidDevices
+    val hasAndroidCapture = androidDevices.any { it.isUsb }
+    if (!hasAndroidCapture) {
+        return listOf(directUsbDevice) + androidDevices
+    }
+    if (forceDirectUsb) {
+        return listOf(directUsbDevice) + androidDevices.filterNot { it.isUsb }
+    }
+    return androidDevices
+}
+
+internal fun isSameUsbCardOrProduct(
+    outAddr: String?,
+    inAddr: String?,
+    outProd: String?,
+    inProd: String?
+): Boolean {
+    val normOutAddr = outAddr?.trim().orEmpty()
+    val normInAddr = inAddr?.trim().orEmpty()
+    if (normOutAddr.isNotEmpty() && normInAddr.isNotEmpty()) {
+        val outCard = normOutAddr.substringBefore(';')
+        val inCard = normInAddr.substringBefore(';')
+        if (outCard.startsWith("card=") && inCard.startsWith("card=")) {
+            return outCard == inCard
+        }
+    }
+    val normOutProd = outProd?.trim()?.lowercase()
+    val normInProd = inProd?.trim()?.lowercase()
+    return !normOutProd.isNullOrEmpty() && !normInProd.isNullOrEmpty() && normOutProd == normInProd
+}
+
+internal fun isSameUsbAudioHardware(otherDevice: AudioDeviceInfo, captureInput: AudioDeviceInfo?): Boolean {
+    if (captureInput == null) return false
+    if (!isUsbOutputType(otherDevice.type) && !isUsbInputType(otherDevice.type)) return false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val outAddr = output.address.trim()
-        val inAddr = captureInput.address.trim()
-        if (outAddr.isNotEmpty() && inAddr.isNotEmpty()) {
-            val outCard = outAddr.substringBefore(';')
-            val inCard = inAddr.substringBefore(';')
-            if (outCard.startsWith("card=") && outCard == inCard) {
-                return true
-            }
-        }
-        val outProd = output.productName?.toString()?.trim()?.lowercase()
-        val inProd = captureInput.productName?.toString()?.trim()?.lowercase()
-        if (!outProd.isNullOrEmpty() && !inProd.isNullOrEmpty() && outProd == inProd) {
-            return true
-        }
+        return isSameUsbCardOrProduct(
+            outAddr = otherDevice.address,
+            inAddr = captureInput.address,
+            outProd = otherDevice.productName?.toString(),
+            inProd = captureInput.productName?.toString()
+        )
     }
     return false
 }

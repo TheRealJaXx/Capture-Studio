@@ -954,7 +954,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val devices = usbMonitorManager.getConnectedUvcDevices()
         if (devices.isNotEmpty()) {
             val device = devices.first()
-            audioCaptureEngine.setActiveUvcDeviceName(usbMonitorManager.getDeviceName(device))
+            audioCaptureEngine.setActiveCaptureUsbDevice(device, usbMonitorManager.getDeviceName(device))
             val hasPerm = usbMonitorManager.hasPermission(device)
             val previousAttachedId = _uiState.value.attachedDevice?.deviceId
             coerceCameraLayoutForCaptureCard()
@@ -974,7 +974,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } else {
-            audioCaptureEngine.setActiveUvcDeviceName(null)
+            audioCaptureEngine.setActiveCaptureUsbDevice(null, null)
             _uiState.update {
                 it.copy(
                     attachedDevice = null,
@@ -994,7 +994,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             return
         }
-        audioCaptureEngine.setActiveUvcDeviceName(usbMonitorManager.getDeviceName(device))
+        audioCaptureEngine.setActiveCaptureUsbDevice(device, usbMonitorManager.getDeviceName(device))
         val hasPerm = usbMonitorManager.hasPermission(device)
         coerceCameraLayoutForCaptureCard()
         _uiState.update {
@@ -1017,7 +1017,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.attachedDevice?.deviceId == device.deviceId) {
             uvcCaptureEngine.close()
             activeCtrlBlock = null
-            audioCaptureEngine.setActiveUvcDeviceName(null)
+            audioCaptureEngine.setActiveCaptureUsbDevice(null, null)
             _uiState.update {
                 it.copy(
                     attachedDevice = null,
@@ -1031,7 +1031,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun onUsbDeviceOpened(device: UsbDevice, ctrlBlock: USBMonitor.UsbControlBlock) {
         activeCtrlBlock = ctrlBlock
-        audioCaptureEngine.setActiveUvcDeviceName(usbMonitorManager.getDeviceName(device))
+        audioCaptureEngine.setActiveCaptureUsbDevice(device, usbMonitorManager.getDeviceName(device))
         val wasRemote = _uiState.value.currentScreen == CurrentScreen.REMOTE
         if (!wasRemote) {
             stopRemoteSubsystems()
@@ -1086,6 +1086,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val detected = usbMonitorManager.getConnectedUvcDevices()
         if (detected.isNotEmpty()) {
             val dev = detected.first()
+            val name = usbMonitorManager.getDeviceName(dev)
+            audioCaptureEngine.setActiveCaptureUsbDevice(dev, name)
             val hasPerm = usbMonitorManager.hasPermission(dev)
             coerceCameraLayoutForCaptureCard()
             _uiState.update {
@@ -1094,11 +1096,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasUsbPermission = hasPerm
                 )
             }
-            val name = usbMonitorManager.getDeviceName(dev)
             _toastMessageEvent.tryEmit(
                 if (hasPerm) "USB device ready: $name" else "Found USB device: $name — tap Grant USB Permission"
             )
         } else {
+            audioCaptureEngine.setActiveCaptureUsbDevice(null, null)
             _uiState.update {
                 it.copy(
                     attachedDevice = null,
@@ -1115,6 +1117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val detected = usbMonitorManager.getConnectedUvcDevices()
         val device = detected.firstOrNull() ?: _uiState.value.attachedDevice
         if (device != null) {
+            audioCaptureEngine.setActiveCaptureUsbDevice(device, usbMonitorManager.getDeviceName(device))
             val hasPerm = usbMonitorManager.hasPermission(device)
             coerceCameraLayoutForCaptureCard()
             autoRequestedPermissionDeviceId = device.deviceId
@@ -1126,6 +1129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             usbMonitorManager.requestPermission(device)
         } else {
+            audioCaptureEngine.setActiveCaptureUsbDevice(null, null)
             _uiState.update {
                 it.copy(
                     attachedDevice = null,

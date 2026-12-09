@@ -452,7 +452,11 @@ private fun AudioDeviceItem(
                 )
                 if (device.isUsb) {
                     Text(
-                        text = "Preferred HDMI Capture Source (Low Latency)",
+                        text = if (device.isDirectUsb) {
+                            "Direct USB Capture Audio (Active alongside USB headset)"
+                        } else {
+                            "Preferred HDMI Capture Source (Low Latency)"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color(0xFFA5D6A7),
                             fontSize = 11.sp
