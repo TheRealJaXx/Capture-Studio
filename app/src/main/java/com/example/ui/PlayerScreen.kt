@@ -276,10 +276,6 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler {
-        onNavigateBack()
-    }
-
     // Controls visibility with 4-second auto-hide
     var controlsVisible by remember { mutableStateOf(true) }
     var userTouchTimestamp by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -292,6 +288,21 @@ fun PlayerScreen(
     var showScenesSheet by remember { mutableStateOf(false) }
     var showSourcesSheet by remember { mutableStateOf(false) }
     var showStreamSheet by remember { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            showQualitySheet -> showQualitySheet = false
+            showAudioSheet -> showAudioSheet = false
+            showCameraSheet -> showCameraSheet = false
+            showOverlaySheet -> showOverlaySheet = false
+            showUsbSheet -> showUsbSheet = false
+            showScenesSheet -> showScenesSheet = false
+            showSourcesSheet -> showSourcesSheet = false
+            showStreamSheet -> showStreamSheet = false
+            isProgramFullscreen -> onToggleProgramFullscreen()
+            else -> onNavigateBack()
+        }
+    }
 
     val activeScene = sceneStore.activeScene
 
@@ -752,47 +763,46 @@ fun PlayerScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                            .testTag("player_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    // Switch role / Home button
+                    IconButton(
+                        onClick = onNavigateToStart,
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                            .testTag("player_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = "Switch role",
+                            tint = Color.White
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState())
-                            .padding(end = 8.dp)
+                            .padding(end = 6.dp)
                     ) {
-                        IconButton(
-                            onClick = onNavigateBack,
-                            modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                                .testTag("player_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color.White
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        // Switch role / Home button
-                        IconButton(
-                            onClick = onNavigateToStart,
-                            modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                                .testTag("player_home_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Home,
-                                contentDescription = "Switch role",
-                                tint = Color.White
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
                         // Current Mode Pill
                         Surface(
                             color = Color(0xFF1E293B).copy(alpha = 0.9f),
@@ -980,13 +990,9 @@ fun PlayerScreen(
                                 )
                             }
                         }
-                    }
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    // Top Action Icons
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                        // Top Action Icons (in the same scrollable strip so they never squash left nav)
                         // Fit/Fill quick button
                         IconButton(
                             onClick = {
@@ -1186,23 +1192,25 @@ fun PlayerScreen(
                             )
                         }
 
-                        // Clean Fullscreen Program Output toggle
-                        IconButton(
-                            onClick = {
-                                onToggleProgramFullscreen()
-                                userTouchTimestamp = System.currentTimeMillis()
-                            },
-                            modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                                .testTag("toggle_program_fullscreen_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Fullscreen,
-                                contentDescription = "Fullscreen Program Output",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(2.dp))
+                    }
+
+                    // Clean Fullscreen Program Output toggle (always pinned on right)
+                    IconButton(
+                        onClick = {
+                            onToggleProgramFullscreen()
+                            userTouchTimestamp = System.currentTimeMillis()
+                        },
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                            .testTag("toggle_program_fullscreen_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Fullscreen,
+                            contentDescription = "Fullscreen Program Output",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }

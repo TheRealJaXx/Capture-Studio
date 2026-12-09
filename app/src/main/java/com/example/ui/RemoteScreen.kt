@@ -136,6 +136,12 @@ fun RemoteScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var showDisconnectConfirmDialog by remember { mutableStateOf(false) }
+    var showConnectionSheet by remember { mutableStateOf(false) }
+    var showLayoutManagerSheet by remember { mutableStateOf(false) }
+    var editingSlotIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingConfirmButton by remember { mutableStateOf<DeckButtonConfig?>(null) }
+    var manualIpInput by remember { mutableStateOf(connectedFeedIp ?: "192.168.1.") }
+    var pinInput by remember { mutableStateOf("1234") }
 
     val requestLeave = {
         if (connectionStatus == ConnectionStatus.CONNECTED) {
@@ -145,7 +151,16 @@ fun RemoteScreen(
         }
     }
 
-    BackHandler { requestLeave() }
+    BackHandler {
+        when {
+            pendingConfirmButton != null -> pendingConfirmButton = null
+            editingSlotIndex != null -> editingSlotIndex = null
+            showLayoutManagerSheet -> showLayoutManagerSheet = false
+            showConnectionSheet -> showConnectionSheet = false
+            showDisconnectConfirmDialog -> showDisconnectConfirmDialog = false
+            else -> requestLeave()
+        }
+    }
 
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
@@ -154,13 +169,6 @@ fun RemoteScreen(
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-
-    var showConnectionSheet by remember { mutableStateOf(false) }
-    var showLayoutManagerSheet by remember { mutableStateOf(false) }
-    var editingSlotIndex by remember { mutableStateOf<Int?>(null) }
-    var pendingConfirmButton by remember { mutableStateOf<DeckButtonConfig?>(null) }
-    var manualIpInput by remember { mutableStateOf(connectedFeedIp ?: "192.168.1.") }
-    var pinInput by remember { mutableStateOf("1234") }
 
     val isConnected = connectionStatus == ConnectionStatus.CONNECTED
     val activePage = deckStore.activePage

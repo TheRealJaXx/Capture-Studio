@@ -562,7 +562,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioCaptureEngine.stop()
         mjpegPlayer.stop()
         try {
-            androidx.camera.lifecycle.ProcessCameraProvider.getInstance(getApplication()).get().unbindAll()
+            val cameraProviderFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(getApplication())
+            if (cameraProviderFuture.isDone) {
+                cameraProviderFuture.get().unbindAll()
+            } else {
+                cameraProviderFuture.addListener({
+                    try {
+                        if (!feedSubsystemsStarted) {
+                            cameraProviderFuture.get().unbindAll()
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }, androidx.core.content.ContextCompat.getMainExecutor(getApplication()))
+            }
         } catch (_: Throwable) {
         }
         _uiState.update {
